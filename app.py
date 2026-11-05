@@ -2,6 +2,7 @@ import os
 import re
 import json
 import time
+import uuid
 import threading
 import urllib.request
 import requests
@@ -20,36 +21,45 @@ def gpu_decorator(func):
         return spaces.GPU(func)
     return func
 
-# --- Global Monitor State ---
-monitor_state = {
-    "running": False,
+# --- Multi-User Task Storage ---
+TASKS_FILE = "district_tasks.json"
+tasks_lock = threading.Lock()
+
+def load_tasks():
+    if os.path.exists(TASKS_FILE):
+        try:
+            with open(TASKS_FILE, 'r', encoding='utf-8') as f:
+                return json.load(f)
+        except Exception:
+            return {}
+    return {}
+
+def save_tasks(tasks_dict):
+    try:
+        with open(TASKS_FILE, 'w', encoding='utf-8') as f:
+            json.dump(tasks_dict, f, indent=2)
+    except Exception:
+        pass
+
+# Global state
+app_state = {
+    "tasks": load_tasks(),
+    "worker_running": False,
     "thread": None,
-    "cinema_url": "https://www.district.in/movies/inox-phoenix-market-city-formerly-jazz-cinemas-velachery-chennai-CD1020779",
-    "target_date": "",
-    "movie_filter": "Ramayana",
-    "format_filter": "IMAX",
-    "interval_sec": 20,
-    "telegram_token": "",
-    "telegram_chat_id": "",
-    "ntfy_topic": "",
-    "discord_webhook": "",
-    "alerted_shows": set(),
     "check_count": 0,
     "last_check_time": None,
     "logs": []
 }
 
-lock = threading.Lock()
-
 def add_log(msg):
-    with lock:
+    with tasks_lock:
         ts = datetime.now().strftime("%H:%M:%S")
         entry = f"[{ts}] {msg}"
-        monitor_state["logs"].append(entry)
-        if len(monitor_state["logs"]) > 250:
-            monitor_state["logs"].pop(0)
+        app_state["logs"].append(entry)
+        if len(app_state["logs"]) > 250:
+            app_state["logs"].pop(0)
 
-# --- District.in Parser (Next.js Dehydrated State + JSON-LD) ---
+# --- District.in Parser ---
 def parse_district_shows(url):
     req = urllib.request.Request(
         url,
@@ -143,19 +153,44 @@ def parse_district_shows(url):
 
     return cinema_name, found_shows
 
-# --- Multi-Channel Notification Dispatcher ---
-def send_notifications(shows, cinema_name):
+# --- Dispatcher to Specific Task's Channels ---
+def send_task_notification(task, shows, cinema_name):
     first = shows[0]
     total_shows = len(shows)
     time_str = first['time'].replace('T', ' ') if 'T' in first['time'] else first['time']
     price_str = f"₹{first['price']}" if first['price'] else "Check site"
 
-    # 1. Telegram
-    tg_token = monitor_state["telegram_token"].strip()
-    tg_chat = monitor_state["telegram_chat_id"].strip()
+    # 1. ntfy.sh (JSON API - No Latin-1 issue)
+    ntfy_topic = task.get("ntfy_topic", "").strip()
+    if ntfy_topic:
+        try:
+            body = f"Movie: {first['title']} ({first['format']})\nCinema: {cinema_name}\nShowtime: {time_str}\nPrice: {price_str}\nSeats: {first['avail']}"
+            res = requests.post(
+                "https://ntfy.sh",
+                json={
+                    "topic": ntfy_topic,
+                    "title": f"🚨 Tickets Open: {first['title']}!",
+                    "message": body,
+                    "priority": 5,
+                    "tags": ["rotating_light", "ticket"],
+                    "click": first['url']
+                },
+                timeout=10
+            )
+            if res.status_code == 200:
+                add_log(f"ntfy.sh push sent for [{task.get('user_label', 'User')}] to topic '{ntfy_topic}'.")
+            else:
+                add_log(f"ntfy error for [{task.get('user_label')}]: status {res.status_code}")
+        except Exception as e:
+            add_log(f"ntfy send error: {e}")
+
+    # 2. Telegram
+    tg_token = task.get("telegram_token", "").strip()
+    tg_chat = task.get("telegram_chat_id", "").strip()
     if tg_token and tg_chat:
         tg_text = (
             f"🚨 <b>TICKETS OPEN ON DISTRICT!</b> 🚨\n\n"
+            f"👤 <b>Watcher:</b> {task.get('user_label', 'Watcher')}\n"
             f"🎬 <b>Movie:</b> {first['title']} ({first['format']})\n"
             f"🏛️ <b>Cinema:</b> {cinema_name}\n"
             f"⏰ <b>Showtime:</b> {time_str}\n"
@@ -175,36 +210,12 @@ def send_notifications(shows, cinema_name):
                 },
                 timeout=10
             )
-            add_log("Telegram notification sent.")
+            add_log(f"Telegram alert sent for [{task.get('user_label')}].")
         except Exception as e:
-            add_log(f"Telegram error: {e}")
-
-    # 2. ntfy.sh (Emergency High Priority Phone Push with Sound)
-    ntfy_topic = monitor_state["ntfy_topic"].strip()
-    if ntfy_topic:
-        try:
-            body = f"Movie: {first['title']} ({first['format']})\nCinema: {cinema_name}\nShowtime: {time_str}\nPrice: {price_str}\nSeats: {first['avail']}"
-            res = requests.post(
-                "https://ntfy.sh",
-                json={
-                    "topic": ntfy_topic,
-                    "title": f"🚨 Tickets Open: {first['title']}!",
-                    "message": body,
-                    "priority": 5,
-                    "tags": ["rotating_light", "ticket"],
-                    "click": first['url']
-                },
-                timeout=10
-            )
-            if res.status_code == 200:
-                add_log(f"ntfy.sh push sent to topic '{ntfy_topic}'.")
-            else:
-                add_log(f"ntfy.sh returned status {res.status_code}: {res.text}")
-        except Exception as e:
-            add_log(f"ntfy.sh error: {e}")
+            add_log(f"Telegram send error: {e}")
 
     # 3. Discord Webhook
-    discord_url = monitor_state["discord_webhook"].strip()
+    discord_url = task.get("discord_webhook", "").strip()
     if discord_url:
         try:
             embed = {
@@ -215,187 +226,311 @@ def send_notifications(shows, cinema_name):
                     {"name": "Cinema", "value": cinema_name, "inline": True},
                     {"name": "Showtime", "value": time_str, "inline": True},
                     {"name": "Price", "value": str(price_str), "inline": True},
-                    {"name": "Seats", "value": f"{first['avail']} open", "inline": True}
+                    {"name": "Watcher", "value": task.get("user_label", "Watcher"), "inline": True}
                 ],
                 "footer": {"text": "District.in Ticket Monitor"}
             }
             requests.post(discord_url, json={"content": "@everyone 🔥 TICKETS ARE OPEN!", "embeds": [embed]}, timeout=10)
-            add_log("Discord notification sent.")
+            add_log(f"Discord alert sent for [{task.get('user_label')}].")
         except Exception as e:
-            add_log(f"Discord error: {e}")
+            add_log(f"Discord send error: {e}")
 
-# --- Background Worker Thread ---
-def monitor_loop():
-    add_log("▶ Monitoring loop started.")
-    while monitor_state["running"]:
+# --- Background Worker (Shared Polling Engine) ---
+def multi_monitor_loop():
+    add_log("▶ Multi-user monitoring engine started.")
+    while app_state["worker_running"]:
+        active_tasks = []
+        with tasks_lock:
+            active_tasks = [t for t in app_state["tasks"].values() if t.get("status") == "Active"]
+
+        if not active_tasks:
+            time.sleep(5)
+            continue
+
         try:
-            base_url = monitor_state["cinema_url"].split('?')[0]
-            target_date = monitor_state["target_date"].strip()
-            url = f"{base_url}?fromdate={target_date}" if target_date else base_url
+            # Group active tasks by unique (cinema_url, target_date) to pool HTTP requests!
+            grouped_queries = {}
+            for t in active_tasks:
+                base = t["cinema_url"].split("?")[0].strip()
+                d = t.get("target_date", "").strip()
+                query_url = f"{base}?fromdate={d}" if d else base
+                if query_url not in grouped_queries:
+                    grouped_queries[query_url] = []
+                grouped_queries[query_url].append(t)
 
-            cinema_name, all_shows = parse_district_shows(url)
+            for query_url, task_list in grouped_queries.items():
+                if not app_state["worker_running"]:
+                    break
 
-            target_movie = monitor_state["movie_filter"].strip().lower()
-            movie_keywords = [m.strip() for m in target_movie.split(",") if m.strip()] if target_movie else []
-            target_fmt = monitor_state["format_filter"].strip().upper()
+                try:
+                    cinema_name, all_shows = parse_district_shows(query_url)
 
-            matching = []
-            for s in all_shows:
-                m_title = s['title'].lower()
-                m_fmt = s['format'].upper()
+                    # Now check criteria for each task watching this cinema
+                    for task in task_list:
+                        raw_filter = task.get("movie_filter", "").strip().lower()
+                        keywords = [k.strip() for k in raw_filter.split(",") if k.strip()] if raw_filter else []
+                        target_fmt = task.get("format_filter", "ANY").strip().upper()
 
-                title_ok = not movie_keywords or any(kw in m_title for kw in movie_keywords)
-                fmt_ok = target_fmt == "ANY" or target_fmt in m_fmt
-                avail = s['avail']
-                seats_ok = avail != 0 and avail != 'Sold Out'
+                        matching = []
+                        for s in all_shows:
+                            m_title = s['title'].lower()
+                            m_fmt = s['format'].upper()
+                            avail = s['avail']
 
-                if title_ok and fmt_ok and seats_ok:
-                    matching.append(s)
+                            title_ok = not keywords or any(kw in m_title for kw in keywords)
+                            fmt_ok = target_fmt == "ANY" or target_fmt in m_fmt
+                            seats_ok = avail != 0 and avail != 'Sold Out'
 
-            with lock:
-                monitor_state["check_count"] += 1
-                monitor_state["last_check_time"] = datetime.now().strftime("%H:%M:%S")
+                            if title_ok and fmt_ok and seats_ok:
+                                matching.append(s)
 
-            if matching:
-                new_shows = []
-                for s in matching:
-                    key = f"{s['title']}_{s['format']}_{s['time']}"
-                    if key not in monitor_state["alerted_shows"]:
-                        monitor_state["alerted_shows"].add(key)
-                        new_shows.append(s)
+                        if matching:
+                            alerted_set = set(task.get("alerted_shows", []))
+                            new_shows = []
+                            for s in matching:
+                                key = f"{s['title']}_{s['format']}_{s['time']}"
+                                if key not in alerted_set:
+                                    alerted_set.add(key)
+                                    new_shows.append(s)
 
-                if new_shows:
-                    add_log(f"🔥 TICKETS FOUND: {len(new_shows)} matching show(s)! Sending alerts to phone...")
-                    send_notifications(new_shows, cinema_name)
-                else:
-                    add_log(f"Target shows open ({len(matching)} found), already notified.")
-            else:
-                add_log(f"Check #{monitor_state['check_count']}: No target shows open yet (scanned {len(all_shows)} total shows).")
+                            if new_shows:
+                                add_log(f"🔥 [{task.get('user_label')}]: Found {len(new_shows)} show(s)! Sending notification...")
+                                send_task_notification(task, new_shows, cinema_name)
+                                with tasks_lock:
+                                    task["alerted_shows"] = list(alerted_set)
+                                    save_tasks(app_state["tasks"])
+                            else:
+                                add_log(f"[{task.get('user_label')}]: {len(matching)} shows open, already alerted.")
+                        else:
+                            add_log(f"[{task.get('user_label')}]: Checked {cinema_name} ({len(all_shows)} shows scanned, none matched yet).")
+
+                except Exception as e:
+                    add_log(f"Error checking {query_url[:60]}: {e}")
+
+            with tasks_lock:
+                app_state["check_count"] += 1
+                app_state["last_check_time"] = datetime.now().strftime("%H:%M:%S")
 
         except Exception as e:
-            add_log(f"Fetch error: {e}")
+            add_log(f"Worker iteration error: {e}")
 
-        # Sleep interval with early exit
-        for _ in range(monitor_state["interval_sec"]):
-            if not monitor_state["running"]:
+        # Wait 20 seconds between overall sweeps
+        for _ in range(20):
+            if not app_state["worker_running"]:
                 break
             time.sleep(1)
 
-    add_log("⏹ Monitoring loop terminated.")
+    add_log("⏹ Monitoring engine stopped.")
 
-# --- Gradio UI Handlers ---
-def start_monitoring(url, date_val, movie_val, fmt_val, interval_val, tg_tok, tg_chat, ntfy_top, disc_url):
-    if monitor_state["running"]:
-        return "⚠️ Already running!"
+def ensure_worker_started():
+    if not app_state["worker_running"]:
+        app_state["worker_running"] = True
+        thread = threading.Thread(target=multi_monitor_loop, daemon=True)
+        app_state["thread"] = thread
+        thread.start()
 
-    monitor_state["cinema_url"] = url.strip()
-    monitor_state["target_date"] = date_val.strip()
-    monitor_state["movie_filter"] = movie_val.strip()
-    monitor_state["format_filter"] = fmt_val
-    monitor_state["interval_sec"] = int(interval_val)
-    monitor_state["telegram_token"] = tg_tok.strip()
-    monitor_state["telegram_chat_id"] = tg_chat.strip()
-    monitor_state["ntfy_topic"] = ntfy_top.strip()
-    monitor_state["discord_webhook"] = disc_url.strip()
-    monitor_state["alerted_shows"] = set()
-    monitor_state["check_count"] = 0
-    monitor_state["running"] = True
+# --- Gradio UI Actions ---
+def add_new_watcher(user_name, cin_url, movie_names, fmt_val, date_val, ntfy_top, tg_tok, tg_chat, disc_url):
+    if not cin_url or not cin_url.startswith("http"):
+        return "❌ Please enter a valid District.in cinema URL!", get_tasks_table()
 
-    thread = threading.Thread(target=monitor_loop, daemon=True)
-    monitor_state["thread"] = thread
-    thread.start()
+    task_id = "w_" + uuid.uuid4().hex[:6]
+    name = user_name.strip() or f"User-{len(app_state['tasks'])+1}"
 
-    return "🟢 Monitoring started successfully!"
+    new_task = {
+        "id": task_id,
+        "user_label": name,
+        "cinema_url": cin_url.strip(),
+        "target_date": date_val.strip(),
+        "movie_filter": movie_names.strip(),
+        "format_filter": fmt_val,
+        "ntfy_topic": ntfy_top.strip(),
+        "telegram_token": tg_tok.strip(),
+        "telegram_chat_id": tg_chat.strip(),
+        "discord_webhook": disc_url.strip(),
+        "status": "Active",
+        "created_at": datetime.now().strftime("%d-%b %H:%M"),
+        "alerted_shows": []
+    }
 
-def stop_monitoring():
-    if not monitor_state["running"]:
-        return "⚠️ Monitor is not running."
-    monitor_state["running"] = False
-    return "⏹ Stop requested."
+    with tasks_lock:
+        app_state["tasks"][task_id] = new_task
+        save_tasks(app_state["tasks"])
 
-# Decorated for ZeroGPU startup check compliance
+    ensure_worker_started()
+    add_log(f"➕ Added new watcher '{name}' for '{movie_names or 'All'}' at {cin_url[:50]}...")
+    return f"✅ Watcher '{name}' added and running!", get_tasks_table()
+
+def delete_watcher(task_id):
+    if not task_id:
+        return "Select a watcher to delete.", get_tasks_table()
+    with tasks_lock:
+        if task_id in app_state["tasks"]:
+            del app_state["tasks"][task_id]
+            save_tasks(app_state["tasks"])
+            add_log(f"🗑️ Deleted watcher {task_id}.")
+            return f"🗑️ Deleted watcher {task_id}.", get_tasks_table()
+    return "Watcher not found.", get_tasks_table()
+
+def toggle_worker_status():
+    if app_state["worker_running"]:
+        app_state["worker_running"] = False
+        return "⏹ Monitoring Paused."
+    else:
+        ensure_worker_started()
+        return "▶ Monitoring Running."
+
 @gpu_decorator
-def test_notification(tg_tok, tg_chat, ntfy_top, disc_url):
-    monitor_state["telegram_token"] = tg_tok.strip()
-    monitor_state["telegram_chat_id"] = tg_chat.strip()
-    monitor_state["ntfy_topic"] = ntfy_top.strip()
-    monitor_state["discord_webhook"] = disc_url.strip()
-
+def test_user_notification(user_name, cin_url, ntfy_top, tg_tok, tg_chat, disc_url):
+    dummy_task = {
+        "user_label": user_name.strip() or "Test User",
+        "ntfy_topic": ntfy_top.strip(),
+        "telegram_token": tg_tok.strip(),
+        "telegram_chat_id": tg_chat.strip(),
+        "discord_webhook": disc_url.strip()
+    }
     dummy_show = [{
         'title': 'Test Movie',
         'format': 'IMAX 3D',
         'time': datetime.now().strftime('%Y-%m-%d %H:%M'),
         'avail': '120',
         'price': '450',
-        'url': monitor_state["cinema_url"]
+        'url': cin_url.strip() if cin_url else "https://www.district.in"
     }]
-    send_notifications(dummy_show, "Test Cinema - District.in")
-    return "✅ Test notification sent! Check your phone."
+    send_task_notification(dummy_task, dummy_show, "District Cinema")
+    return "🔔 Test notification dispatched! Check your phone."
+
+def get_tasks_table():
+    with tasks_lock:
+        rows = []
+        for tid, t in app_state["tasks"].items():
+            alerts_to = []
+            if t.get("ntfy_topic"): alerts_to.append(f"ntfy:{t['ntfy_topic']}")
+            if t.get("telegram_chat_id"): alerts_to.append(f"TG:{t['telegram_chat_id']}")
+            if t.get("discord_webhook"): alerts_to.append("Discord")
+
+            # Extract cinema slug for clean display
+            cin_slug = t["cinema_url"].split("/movies/")[-1].split("?")[0][:30] + "..."
+
+            rows.append([
+                tid,
+                t.get("user_label", ""),
+                cin_slug,
+                t.get("movie_filter") or "All Movies",
+                t.get("format_filter", "ANY"),
+                t.get("target_date") or "Today",
+                ", ".join(alerts_to) or "None set",
+                t.get("status", "Active")
+            ])
+        return rows
+
+def get_task_ids():
+    with tasks_lock:
+        return list(app_state["tasks"].keys())
 
 def poll_status():
-    status = "🟢 Running" if monitor_state["running"] else "🔴 Stopped"
+    with tasks_lock:
+        active_count = sum(1 for t in app_state["tasks"].values() if t.get("status") == "Active")
+    status = "🟢 Running (Auto-monitoring)" if app_state["worker_running"] else "🔴 Stopped"
     stats = (
-        f"**Status:** {status}\n\n"
-        f"**Checks completed:** {monitor_state['check_count']}\n\n"
-        f"**Last check:** {monitor_state['last_check_time'] or 'Never'}"
+        f"**Engine Status:** {status}\n\n"
+        f"**Active Watchers:** {active_count} users/tasks\n\n"
+        f"**Sweeps Completed:** {app_state['check_count']}\n\n"
+        f"**Last Checked:** {app_state['last_check_time'] or 'Never'}"
     )
-    logs_text = "\n".join(monitor_state["logs"])
-    return stats, logs_text
+    logs_text = "\n".join(app_state["logs"])
+    return stats, logs_text, get_tasks_table()
 
 # --- Gradio UI Layout ---
-with gr.Blocks(title="District Ticket Monitor 🎟️", theme=gr.themes.Soft()) as demo:
-    gr.Markdown("# 🎟️ District.in 24/7 Movie Ticket & Seat Monitor")
-    gr.Markdown("Monitors showtimes and seat openings on District by Zomato and sends instant alerts to your phone.")
+with gr.Blocks(title="District Multi-User Ticket Monitor 🎟️", theme=gr.themes.Soft()) as demo:
+    gr.Markdown("# 🎟️ District.in Multi-User Movie Ticket & Seat Monitor")
+    gr.Markdown("Multiple people can add watchers for different cinemas, movies, and dates. Alerts are sent to your personal phone!")
 
-    with gr.Row():
-        with gr.Column(scale=2):
-            cin_url_input = gr.Textbox(
-                label="Cinema URL (from District.in)",
-                value="https://www.district.in/movies/inox-phoenix-market-city-formerly-jazz-cinemas-velachery-chennai-CD1020779",
-                placeholder="https://www.district.in/movies/..."
+    with gr.Tabs():
+        with gr.Tab("➕ Add New Watcher"):
+            with gr.Row():
+                with gr.Column(scale=2):
+                    with gr.Row():
+                        user_name_input = gr.Textbox(label="Your Name / Label", placeholder="e.g. Arun, Suresh, Myself", value="Me")
+                        target_date_input = gr.Textbox(label="Target Date (YYYY-MM-DD)", placeholder="e.g. 2026-11-06 (or blank for today)")
+
+                    cin_url_input = gr.Textbox(
+                        label="District Cinema URL",
+                        value="https://www.district.in/movies/inox-phoenix-market-city-formerly-jazz-cinemas-velachery-chennai-CD1020779",
+                        placeholder="https://www.district.in/movies/..."
+                    )
+
+                    with gr.Row():
+                        movie_filter_input = gr.Textbox(label="Movie Keyword(s)", value="Ramayana", placeholder="e.g. Ramayana, Jailer 2 (comma-separated or blank)")
+                        format_filter_input = gr.Dropdown(label="Format", choices=["ANY", "IMAX", "4DX", "3D", "2D"], value="IMAX")
+
+                    gr.Markdown("#### 📱 Where should we alert you?")
+                    with gr.Tabs():
+                        with gr.Tab("ntfy.sh (Recommended)"):
+                            gr.Markdown("Download the free **ntfy** app on your phone and enter your topic name:")
+                            ntfy_topic_input = gr.Textbox(label="Your ntfy Topic Name", placeholder="e.g. arun_tickets_982")
+
+                        with gr.Tab("Telegram Bot"):
+                            gr.Markdown("Enter your Telegram Bot Token & Chat ID:")
+                            with gr.Row():
+                                tg_token_input = gr.Textbox(label="Bot Token", type="password", placeholder="123456:ABC-DEF...")
+                                tg_chat_input = gr.Textbox(label="Your Chat ID", placeholder="123456789")
+
+                        with gr.Tab("Discord Webhook"):
+                            disc_hook_input = gr.Textbox(label="Discord Webhook URL", placeholder="https://discord.com/api/webhooks/...")
+
+                    with gr.Row():
+                        test_notify_btn = gr.Button("🔔 Test My Phone Alert", variant="secondary")
+                        add_task_btn = gr.Button("🚀 Add Watcher & Start Tracking", variant="primary", scale=2)
+
+                    add_result_lbl = gr.Markdown("")
+
+                with gr.Column(scale=1):
+                    engine_stats_box = gr.Markdown("**Engine Status:** Starting...\n\n**Active Watchers:** 0")
+                    gr.Markdown("### ⚙️ Quick Control")
+                    toggle_engine_btn = gr.Button("⏯ Toggle Pause/Resume", variant="secondary")
+
+        with gr.Tab("📋 Active Watchers Dashboard"):
+            gr.Markdown("### Currently Active Cinema Watchers")
+            tasks_table = gr.Dataframe(
+                headers=["Task ID", "User", "Cinema", "Movie Filter", "Format", "Date", "Alerts To", "Status"],
+                value=get_tasks_table(),
+                interactive=False
             )
             with gr.Row():
-                movie_input = gr.Textbox(label="Movie Keyword Filter", value="Ramayana", placeholder="e.g. Ramayana, Jailer (or leave blank for all)")
-                format_input = gr.Dropdown(label="Screen Format", choices=["ANY", "IMAX", "4DX", "3D", "2D"], value="IMAX")
-            with gr.Row():
-                date_input = gr.Textbox(label="Target Date (YYYY-MM-DD)", placeholder="Optional (e.g. 2026-11-06), leave blank for today")
-                interval_slider = gr.Slider(label="Check Interval (seconds)", minimum=10, maximum=120, value=20, step=5)
+                delete_id_input = gr.Textbox(label="Task ID to Delete", placeholder="e.g. w_abc123")
+                delete_task_btn = gr.Button("🗑️ Delete Selected Watcher", variant="stop")
+            delete_status_lbl = gr.Markdown("")
 
-            gr.Markdown("### 📱 Phone Push Notifications")
-            with gr.Tabs():
-                with gr.Tab("ntfy.sh (Easiest — 30 sec setup)"):
-                    gr.Markdown("1. Download the free **ntfy** app on Android or iOS (or open [ntfy.sh](https://ntfy.sh)).\n2. Subscribe to any unique secret topic name (e.g. `district_ramayana_alert_9182`).")
-                    ntfy_input = gr.Textbox(label="ntfy Topic Name", placeholder="e.g. district_ramayana_alert_9182")
+        with gr.Tab("📜 Live Scraper Logs"):
+            live_logs_box = gr.Textbox(label="Live Engine Activity Log", lines=22, max_lines=30, interactive=False)
 
-                with gr.Tab("Telegram Bot"):
-                    gr.Markdown("1. Message `@BotFather` on Telegram to create a bot and get `Token`.\n2. Message `@userinfobot` to get your `Chat ID`.")
-                    with gr.Row():
-                        tg_tok_input = gr.Textbox(label="Bot Token", type="password", placeholder="123456:ABC-DEF...")
-                        tg_chat_input = gr.Textbox(label="Your Chat ID", placeholder="123456789")
+    # Handlers
+    test_notify_btn.click(
+        test_user_notification,
+        inputs=[user_name_input, cin_url_input, ntfy_topic_input, tg_token_input, tg_chat_input, disc_hook_input],
+        outputs=[add_result_lbl]
+    )
 
-                with gr.Tab("Discord Webhook"):
-                    disc_input = gr.Textbox(label="Discord Webhook URL", placeholder="https://discord.com/api/webhooks/...")
+    add_task_btn.click(
+        add_new_watcher,
+        inputs=[user_name_input, cin_url_input, movie_filter_input, format_filter_input, target_date_input, ntfy_topic_input, tg_token_input, tg_chat_input, disc_hook_input],
+        outputs=[add_result_lbl, tasks_table]
+    )
 
-            test_btn = gr.Button("🔔 Send Test Notification to Phone", variant="secondary")
-            test_status_lbl = gr.Markdown("")
+    delete_task_btn.click(
+        delete_watcher,
+        inputs=[delete_id_input],
+        outputs=[delete_status_lbl, tasks_table]
+    )
 
-            with gr.Row():
-                start_btn = gr.Button("▶ Start 24/7 Monitoring", variant="primary", scale=2)
-                stop_btn = gr.Button("⏹ Stop Monitoring", variant="stop", scale=1)
+    toggle_engine_btn.click(toggle_worker_status, outputs=[add_result_lbl])
 
-            action_status = gr.Markdown("")
+    # Auto-poll status and logs
+    timer = gr.Timer(3)
+    timer.tick(poll_status, outputs=[engine_stats_box, live_logs_box, tasks_table])
 
-        with gr.Column(scale=1):
-            stats_box = gr.Markdown("**Status:** 🔴 Stopped\n\n**Checks completed:** 0\n\n**Last check:** Never")
-            logs_box = gr.Textbox(label="Live Activity Log", lines=20, max_lines=28, interactive=False)
-
-    # Event handlers
-    test_btn.click(test_notification, inputs=[tg_tok_input, tg_chat_input, ntfy_input, disc_input], outputs=[test_status_lbl])
-    start_btn.click(start_monitoring, inputs=[cin_url_input, date_input, movie_input, format_input, interval_slider, tg_tok_input, tg_chat_input, ntfy_input, disc_input], outputs=[action_status])
-    stop_btn.click(stop_monitoring, outputs=[action_status])
-
-    # Auto-refresh status & log box every 2 seconds
-    timer = gr.Timer(2)
-    timer.tick(poll_status, outputs=[stats_box, logs_box])
+# Auto-start engine if any tasks exist on launch
+ensure_worker_started()
 
 demo.queue().launch(server_name="0.0.0.0", server_port=7860)
