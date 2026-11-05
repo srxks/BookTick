@@ -46,6 +46,7 @@ app_state = {
     "tasks": load_tasks(),
     "worker_running": False,
     "thread": None,
+    "interval_sec": 5,
     "check_count": 0,
     "last_check_time": None,
     "logs": []
@@ -314,8 +315,9 @@ def multi_monitor_loop():
         except Exception as e:
             add_log(f"Worker iteration error: {e}")
 
-        # Wait 20 seconds between overall sweeps
-        for _ in range(20):
+        # Wait configured interval (supports 5s, 10s, etc.)
+        current_interval = max(5, int(app_state.get("interval_sec", 5)))
+        for _ in range(current_interval):
             if not app_state["worker_running"]:
                 break
             time.sleep(1)
@@ -380,6 +382,12 @@ def toggle_worker_status():
         ensure_worker_started()
         return "▶ Monitoring Running."
 
+def change_interval(val):
+    new_sec = max(5, int(val))
+    app_state["interval_sec"] = new_sec
+    add_log(f"⏱️ Check interval changed to {new_sec} seconds.")
+    return f"⏱️ Check interval set to {new_sec}s"
+
 @gpu_decorator
 def test_user_notification(user_name, cin_url, ntfy_top, tg_tok, tg_chat, disc_url):
     dummy_task = {
@@ -431,9 +439,11 @@ def get_task_ids():
 def poll_status():
     with tasks_lock:
         active_count = sum(1 for t in app_state["tasks"].values() if t.get("status") == "Active")
-    status = "🟢 Running (Auto-monitoring)" if app_state["worker_running"] else "🔴 Stopped"
+    interval_val = app_state.get("interval_sec", 5)
+    status = f"🟢 Running (every {interval_val}s)" if app_state["worker_running"] else "🔴 Stopped"
     stats = (
         f"**Engine Status:** {status}\n\n"
+        f"**Sweep Interval:** Every {interval_val} seconds\n\n"
         f"**Active Watchers:** {active_count} users/tasks\n\n"
         f"**Sweeps Completed:** {app_state['check_count']}\n\n"
         f"**Last Checked:** {app_state['last_check_time'] or 'Never'}"
@@ -488,6 +498,14 @@ with gr.Blocks(title="District Multi-User Ticket Monitor 🎟️", theme=gr.them
                 with gr.Column(scale=1):
                     engine_stats_box = gr.Markdown("**Engine Status:** Starting...\n\n**Active Watchers:** 0")
                     gr.Markdown("### ⚙️ Quick Control")
+                    interval_slider = gr.Slider(
+                        label="Check Interval (seconds)",
+                        minimum=5,
+                        maximum=60,
+                        value=5,
+                        step=5,
+                        info="How often the engine checks District"
+                    )
                     toggle_engine_btn = gr.Button("⏯ Toggle Pause/Resume", variant="secondary")
 
         with gr.Tab("📋 Active Watchers Dashboard"):
@@ -525,6 +543,7 @@ with gr.Blocks(title="District Multi-User Ticket Monitor 🎟️", theme=gr.them
     )
 
     toggle_engine_btn.click(toggle_worker_status, outputs=[add_result_lbl])
+    interval_slider.change(change_interval, inputs=[interval_slider], outputs=[add_result_lbl])
 
     # Auto-poll status and logs
     timer = gr.Timer(3)
