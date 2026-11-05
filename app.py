@@ -184,18 +184,22 @@ def send_notifications(shows, cinema_name):
     if ntfy_topic:
         try:
             body = f"Movie: {first['title']} ({first['format']})\nCinema: {cinema_name}\nShowtime: {time_str}\nPrice: {price_str}\nSeats: {first['avail']}"
-            requests.post(
-                f"https://ntfy.sh/{ntfy_topic}",
-                data=body.encode('utf-8'),
-                headers={
-                    "Title": f"🚨 Tickets Open: {first['title']}!",
-                    "Priority": "urgent",
-                    "Tags": "rotating_light,ticket",
-                    "Click": first['url']
+            res = requests.post(
+                "https://ntfy.sh",
+                json={
+                    "topic": ntfy_topic,
+                    "title": f"🚨 Tickets Open: {first['title']}!",
+                    "message": body,
+                    "priority": 5,
+                    "tags": ["rotating_light", "ticket"],
+                    "click": first['url']
                 },
                 timeout=10
             )
-            add_log(f"ntfy.sh push sent to topic '{ntfy_topic}'.")
+            if res.status_code == 200:
+                add_log(f"ntfy.sh push sent to topic '{ntfy_topic}'.")
+            else:
+                add_log(f"ntfy.sh returned status {res.status_code}: {res.text}")
         except Exception as e:
             add_log(f"ntfy.sh error: {e}")
 
