@@ -8,6 +8,18 @@ import requests
 import gradio as gr
 from datetime import datetime
 
+# --- ZeroGPU Compatibility Layer ---
+try:
+    import spaces
+    has_spaces = True
+except ImportError:
+    has_spaces = False
+
+def gpu_decorator(func):
+    if has_spaces:
+        return spaces.GPU(func)
+    return func
+
 # --- Global Monitor State ---
 monitor_state = {
     "running": False,
@@ -297,6 +309,8 @@ def stop_monitoring():
     monitor_state["running"] = False
     return "⏹ Stop requested."
 
+# Decorated for ZeroGPU startup check compliance
+@gpu_decorator
 def test_notification(tg_tok, tg_chat, ntfy_top, disc_url):
     monitor_state["telegram_token"] = tg_tok.strip()
     monitor_state["telegram_chat_id"] = tg_chat.strip()
@@ -337,7 +351,7 @@ with gr.Blocks(title="District Ticket Monitor 🎟️", theme=gr.themes.Soft()) 
                 placeholder="https://www.district.in/movies/..."
             )
             with gr.Row():
-                movie_input = gr.Textbox(label="Movie Keyword Filter", value="Ramayana", placeholder="e.g. Ramayana (or leave blank for all)")
+                movie_input = gr.Textbox(label="Movie Keyword Filter", value="Ramayana", placeholder="e.g. Ramayana, Jailer (or leave blank for all)")
                 format_input = gr.Dropdown(label="Screen Format", choices=["ANY", "IMAX", "4DX", "3D", "2D"], value="IMAX")
             with gr.Row():
                 date_input = gr.Textbox(label="Target Date (YYYY-MM-DD)", placeholder="Optional (e.g. 2026-11-06), leave blank for today")
