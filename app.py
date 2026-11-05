@@ -46,6 +46,7 @@ app_state = {
     "tasks": load_tasks(),
     "worker_running": False,
     "thread": None,
+    "interval_sec": 5,
     "check_count": 0,
     "last_check_time": None,
     "logs": []
@@ -161,7 +162,7 @@ def send_task_notification(task, shows, cinema_name, alert_idx=1, max_alerts=1):
     price_str = f"₹{first['price']}" if first['price'] else "Check site"
     spam_tag = f"[{alert_idx}/{max_alerts}]" if max_alerts > 1 else ""
 
-    # 1. ntfy.sh (JSON API - No Latin-1 issue)
+    # 1. ntfy.sh (JSON API - UTF-8 safe)
     ntfy_topic = task.get("ntfy_topic", "").strip()
     if ntfy_topic:
         try:
@@ -252,7 +253,7 @@ def multi_monitor_loop():
             active_tasks = [t for t in app_state["tasks"].values() if t.get("status") == "Active"]
 
         if not active_tasks:
-            time.sleep(5)
+            time.sleep(3)
             continue
 
         try:
@@ -273,7 +274,7 @@ def multi_monitor_loop():
                 try:
                     cinema_name, all_shows = parse_district_shows(query_url)
 
-                    # Now check criteria for each task watching this cinema
+                    # Check criteria for each task watching this cinema
                     for task in task_list:
                         raw_filter = task.get("movie_filter", "").strip().lower()
                         keywords = [k.strip() for k in raw_filter.split(",") if k.strip()] if raw_filter else []
@@ -296,7 +297,6 @@ def multi_monitor_loop():
                             max_alerts = int(task.get("max_alerts", 5))
                             current_alerts = int(task.get("alert_count", 0))
 
-                            # Repeat alert until max_alerts is reached
                             if current_alerts < max_alerts:
                                 with tasks_lock:
                                     task["alert_count"] = current_alerts + 1
@@ -305,7 +305,7 @@ def multi_monitor_loop():
                                 add_log(f"🔥 [{task.get('user_label')}]: [Alert {task['alert_count']}/{max_alerts}] Target shows open ({len(matching)} found)! Sending alert...")
                                 send_task_notification(task, matching, cinema_name, task["alert_count"], max_alerts)
                             else:
-                                add_log(f"[{task.get('user_label')}]: Target shows open, alert spam limit reached ({max_alerts}/{max_alerts}).")
+                                add_log(f"[{task.get('user_label')}]: Shows open, alert spam limit reached ({max_alerts}/{max_alerts}).")
                         else:
                             add_log(f"[{task.get('user_label')}]: Checked {cinema_name} ({len(all_shows)} shows scanned, none matched yet).")
 
@@ -319,8 +319,9 @@ def multi_monitor_loop():
         except Exception as e:
             add_log(f"Worker iteration error: {e}")
 
-        # Wait 20 seconds between overall sweeps
-        for _ in range(20):
+        # Sleep for user-configured interval (5s, 10s, 15s...)
+        current_interval = max(5, int(app_state.get("interval_sec", 5)))
+        for _ in range(current_interval):
             if not app_state["worker_running"]:
                 break
             time.sleep(1)
@@ -335,9 +336,13 @@ def ensure_worker_started():
         thread.start()
 
 # --- Gradio UI Actions ---
-def add_new_watcher(user_name, cin_url, movie_names, fmt_val, date_val, max_alerts_val, ntfy_top, tg_tok, tg_chat, disc_url):
+def add_new_watcher(user_name, cin_url, movie_names, fmt_val, date_val, interval_val, max_alerts_val, ntfy_top, tg_tok, tg_chat, disc_url):
     if not cin_url or not cin_url.startswith("http"):
         return "❌ Please enter a valid District.in cinema URL!", get_tasks_table()
+
+    # Update global check interval to whatever the user chose
+    new_interval = max(5, int(interval_val or 5))
+    app_state["interval_sec"] = new_interval
 
     task_id = "w_" + uuid.uuid4().hex[:6]
     name = user_name.strip() or f"User-{len(app_state['tasks'])+1}"
@@ -365,8 +370,8 @@ def add_new_watcher(user_name, cin_url, movie_names, fmt_val, date_val, max_aler
         save_tasks(app_state["tasks"])
 
     ensure_worker_started()
-    add_log(f"➕ Added new watcher '{name}' for '{movie_names or 'All'}' (Spam limit: {new_task['max_alerts']}) at {cin_url[:50]}...")
-    return f"✅ Watcher '{name}' added with {new_task['max_alerts']} spam alerts limit!", get_tasks_table()
+    add_log(f"➕ Added new watcher '{name}' for '{movie_names or 'All'}' (Interval: {new_interval}s, Spam limit: {new_task['max_alerts']}).")
+    return f"✅ Watcher '{name}' added! Checking every {new_interval}s with up to {new_task['max_alerts']} alerts.", get_tasks_table()
 
 def delete_watcher(task_id):
     if not task_id:
@@ -398,6 +403,12 @@ def toggle_worker_status():
         ensure_worker_started()
         return "▶ Monitoring Running."
 
+def change_interval(val):
+    new_sec = max(5, int(val))
+    app_state["interval_sec"] = new_sec
+    add_log(f"⏱️ Check interval changed to {new_sec} seconds.")
+    return f"⏱️ Check interval set to {new_sec}s"
+
 @gpu_decorator
 def test_user_notification(user_name, cin_url, ntfy_top, tg_tok, tg_chat, disc_url):
     dummy_task = {
@@ -427,9 +438,7 @@ def get_tasks_table():
             if t.get("telegram_chat_id"): alerts_to.append(f"TG:{t['telegram_chat_id']}")
             if t.get("discord_webhook"): alerts_to.append("Discord")
 
-            # Extract cinema slug for clean display
             cin_slug = t["cinema_url"].split("/movies/")[-1].split("?")[0][:30] + "..."
-
             alert_progress = f"{t.get('alert_count', 0)} / {t.get('max_alerts', 5)}"
 
             rows.append([
@@ -448,9 +457,11 @@ def get_tasks_table():
 def poll_status():
     with tasks_lock:
         active_count = sum(1 for t in app_state["tasks"].values() if t.get("status") == "Active")
-    status = "🟢 Running (Auto-monitoring)" if app_state["worker_running"] else "🔴 Stopped"
+    interval_val = app_state.get("interval_sec", 5)
+    status = f"🟢 Running (every {interval_val}s)" if app_state["worker_running"] else "🔴 Stopped"
     stats = (
         f"**Engine Status:** {status}\n\n"
+        f"**Check Speed:** Sweeps every {interval_val} seconds\n\n"
         f"**Active Watchers:** {active_count} users/tasks\n\n"
         f"**Sweeps Completed:** {app_state['check_count']}\n\n"
         f"**Last Checked:** {app_state['last_check_time'] or 'Never'}"
@@ -481,14 +492,23 @@ with gr.Blocks(title="District Multi-User Ticket Monitor 🎟️", theme=gr.them
                         movie_filter_input = gr.Textbox(label="Movie Keyword(s)", value="Ramayana", placeholder="e.g. Ramayana, Jailer 2 (comma-separated or blank)")
                         format_filter_input = gr.Dropdown(label="Format", choices=["ANY", "IMAX", "4DX", "3D", "2D"], value="IMAX")
 
-                    max_alerts_slider = gr.Slider(
-                        label="Alarm Spam Count (Number of alerts to send)",
-                        minimum=1,
-                        maximum=20,
-                        value=5,
-                        step=1,
-                        info="Will ring your phone every check until this count so you don't miss it!"
-                    )
+                    with gr.Row():
+                        interval_slider = gr.Slider(
+                            label="⏱️ Check Interval (seconds)",
+                            minimum=5,
+                            maximum=60,
+                            value=5,
+                            step=5,
+                            info="How often the engine checks District (5s, 10s, 15s...)"
+                        )
+                        max_alerts_slider = gr.Slider(
+                            label="🚨 Alarm Spam Count (Number of alerts)",
+                            minimum=1,
+                            maximum=20,
+                            value=5,
+                            step=1,
+                            info="How many times it rings your phone every check"
+                        )
 
                     gr.Markdown("#### 📱 Where should we alert you?")
                     with gr.Tabs():
@@ -541,7 +561,7 @@ with gr.Blocks(title="District Multi-User Ticket Monitor 🎟️", theme=gr.them
 
     add_task_btn.click(
         add_new_watcher,
-        inputs=[user_name_input, cin_url_input, movie_filter_input, format_filter_input, target_date_input, max_alerts_slider, ntfy_topic_input, tg_token_input, tg_chat_input, disc_hook_input],
+        inputs=[user_name_input, cin_url_input, movie_filter_input, format_filter_input, target_date_input, interval_slider, max_alerts_slider, ntfy_topic_input, tg_token_input, tg_chat_input, disc_hook_input],
         outputs=[add_result_lbl, tasks_table]
     )
 
@@ -558,6 +578,7 @@ with gr.Blocks(title="District Multi-User Ticket Monitor 🎟️", theme=gr.them
     )
 
     toggle_engine_btn.click(toggle_worker_status, outputs=[add_result_lbl])
+    interval_slider.change(change_interval, inputs=[interval_slider], outputs=[add_result_lbl])
 
     # Auto-poll status and logs
     timer = gr.Timer(3)
