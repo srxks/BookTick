@@ -380,4 +380,4 @@ with gr.Blocks(title="District Ticket Monitor 🎟️", theme=gr.themes.Soft()) 
     timer = gr.Timer(2)
     timer.tick(poll_status, outputs=[stats_box, logs_box])
 
-demo.queue().launch()
+demo.queue().launch(server_name="0.0.0.0", server_port=7860)
