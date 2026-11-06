@@ -7,19 +7,28 @@ import threading
 import urllib.request
 import requests
 import gradio as gr
-from datetime import datetime
+from datetime import datetime, timezone, timedelta
+
+# --- Indian Standard Time ---
+# Hugging Face servers don't run on Indian time, so datetime.now() shows the
+# server's clock. India has no daylight saving, so a fixed +5:30 offset is exact.
+IST = timezone(timedelta(hours=5, minutes=30))
+
+def now_ist():
+    return datetime.now(IST)
 
 # --- ZeroGPU Compatibility Layer ---
+# This app never needs a GPU. A ZeroGPU Space refuses to start unless at least one
+# function is decorated with @spaces.GPU, so we decorate a no-op that nothing calls.
+# Never put the decorator on a real button handler: every click spends GPU quota.
 try:
     import spaces
-    has_spaces = True
-except ImportError:
-    has_spaces = False
 
-def gpu_decorator(func):
-    if has_spaces:
-        return spaces.GPU(func)
-    return func
+    @spaces.GPU
+    def _zerogpu_placeholder():
+        pass
+except ImportError:
+    pass
 
 # --- Multi-User Task Storage ---
 TASKS_FILE = "district_tasks.json"
@@ -54,7 +63,7 @@ app_state = {
 
 def add_log(msg):
     with tasks_lock:
-        ts = datetime.now().strftime("%H:%M:%S")
+        ts = now_ist().strftime("%H:%M:%S")
         entry = f"[{ts}] {msg}"
         app_state["logs"].append(entry)
         if len(app_state["logs"]) > 250:
@@ -314,7 +323,7 @@ def multi_monitor_loop():
 
             with tasks_lock:
                 app_state["check_count"] += 1
-                app_state["last_check_time"] = datetime.now().strftime("%H:%M:%S")
+                app_state["last_check_time"] = now_ist().strftime("%H:%M:%S IST")
 
         except Exception as e:
             add_log(f"Worker iteration error: {e}")
@@ -361,7 +370,7 @@ def add_new_watcher(user_name, cin_url, movie_names, fmt_val, date_val, interval
         "telegram_chat_id": tg_chat.strip(),
         "discord_webhook": disc_url.strip(),
         "status": "Active",
-        "created_at": datetime.now().strftime("%d-%b %H:%M"),
+        "created_at": now_ist().strftime("%d-%b %H:%M"),
         "alerted_shows": []
     }
 
@@ -409,7 +418,6 @@ def change_interval(val):
     add_log(f"⏱️ Check interval changed to {new_sec} seconds.")
     return f"⏱️ Check interval set to {new_sec}s"
 
-@gpu_decorator
 def test_user_notification(user_name, cin_url, ntfy_top, tg_tok, tg_chat, disc_url):
     dummy_task = {
         "user_label": user_name.strip() or "Test User",
@@ -421,7 +429,7 @@ def test_user_notification(user_name, cin_url, ntfy_top, tg_tok, tg_chat, disc_u
     dummy_show = [{
         'title': 'Test Movie',
         'format': 'IMAX 3D',
-        'time': datetime.now().strftime('%Y-%m-%d %H:%M'),
+        'time': now_ist().strftime('%Y-%m-%d %H:%M'),
         'avail': '120',
         'price': '450',
         'url': cin_url.strip() if cin_url else "https://www.district.in"
