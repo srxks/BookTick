@@ -1,6 +1,7 @@
 """HTML for the page. Anything a visitor typed (names, movies, links) is escaped here."""
 import html as html_lib
 import json
+import os
 import re
 import traceback
 from collections import Counter
@@ -66,6 +67,31 @@ GITHUB_MARK = (
 
 def icon(name, cls=""):
     return f'<svg class="bt-i{" " + cls if cls else ""}" viewBox="0 0 24 24" aria-hidden="true">{ICONS[name]}</svg>'
+
+
+def load_site_icons():
+    """The ticket sites' own app icons (40px PNGs as data URIs), shown next to their names
+    in the header. Kept as text: the Space takes plain git pushes, not binary files."""
+    try:
+        with open(os.path.join(os.path.dirname(__file__), "static", "site-icons.json"), encoding="utf-8") as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return {}
+
+
+SITE_ICONS = load_site_icons()
+# The header's ticket sites: (key, name, state label, state class).
+SITES = (("district", "District", "Live", "is-live"),
+         ("bms", "BookMyShow", "In progress", "is-soon"))
+
+
+def sites_html():
+    chips = []
+    for key, name, label, cls in SITES:
+        src = SITE_ICONS.get(key, "")
+        img = f'<img src="{esc(src)}" alt="" width="20" height="20">' if src.startswith("data:image/") else ""
+        chips.append(f'<span class="bt-site">{img}{esc(name)}<b class="{cls}">{esc(label)}</b></span>')
+    return f'<div class="bt-sites" aria-label="Ticket sites">{"".join(chips)}</div>'
 
 
 def logo_svg(uid, cls="bt-logo"):
@@ -321,6 +347,7 @@ def header_html():
     <div>
       <div class="bt-wordmark">Book<span>Tick</span></div>
       <p class="bt-tagline">{APP_TAGLINE}</p>
+      {sites_html()}
     </div>
   </div>
   <div class="bt-hero-side">
