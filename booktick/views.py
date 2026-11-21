@@ -7,13 +7,13 @@ import traceback
 from collections import Counter
 from datetime import datetime, timedelta
 
-from . import access, district, engine, seatmap, tracker
+from . import access, district, engine, seatmap, tracker, traffic
 from .alerts import cinema_short
 from .config import (ADMIN_KEY, APP_NAME, APP_TAGLINE, AUTHOR_NAME, DATABASE_URL, GITHUB_AVATAR, GITHUB_URL,
                      BASE_FORMATS, FORMATS, MAX_CINEMAS_PER_WATCHER, MAX_RANGE_DAYS, SEATS_MIN_CHOICES, TIME_SLOTS)
 from .core import (ago, date_is_past, dates_label, fmt_clock, fmt_price, formats_label, logs_for, now_ist, plural,
                    seats_min, seats_min_label, shorten, state, task_cinemas, task_dates, today_ist,
-                   task_dates_label, tasks_lock, to_int)
+                   task_dates_label, tasks_lock, to_date, to_int)
 
 esc = html_lib.escape
 
@@ -1064,3 +1064,63 @@ def admin_status_html(session, message=""):
     if session.get("admin"):
         return callout("ok", "You're the admin here", message or "You can pause checking, change the interval, and see every watcher.")
     return message or hint("Enter the admin key to pause checking, change the interval and see every watcher.")
+
+
+def short_day(day, today):
+    d = to_date(day)
+    return "Today" if day == today else f"{d:%a} {d.day} {d:%b}"
+
+
+def traffic_html():
+    """The admin's Traffic panel: visitors (browsers) now, today and lately, and per day."""
+    today = today_ist()
+    s = traffic.summary(today)
+    with tasks_lock:
+        owners = {t.get("owner") for t in state["tasks"].values()
+                  if t.get("owner") and t.get("status") in access.OPEN_STATUSES}
+    tiles = [("Open now", s["open_now"], "browsers on the page"),
+             ("Visitors today", s["today"], f"{s['today_new']} new · {plural(s['today_views'], 'view')}"),
+             ("Last 7 days", s["week"], f"visitors · {plural(s['week_views'], 'view')}"),
+             ("Last 30 days", s["month"], "visitors")]
+    tiles_html = "".join(f'<div class="bt-tt"><small>{esc(k)}</small><b>{v}</b><span>{esc(sub)}</span></div>'
+                         for k, v, sub in tiles)
+
+    chart = s["chart"]
+    peak = max(n for _, n, _ in chart)
+    if peak:
+        peak_at = max(i for i, (_, n, _) in enumerate(chart) if n == peak)
+        bars = []
+        for i, (day, visitors, views) in enumerate(chart):
+            tip = f"{short_day(day, today)} · {plural(visitors, 'visitor')} · {plural(views, 'view')}"
+            edge = " is-start" if i < 3 else " is-end" if i >= len(chart) - 3 else ""
+            # Labelled: today, and the busiest day. Every day's numbers are in its tooltip.
+            label = f"<em>{visitors}</em>" if visitors and (day == today or i == peak_at) else ""
+            bars.append(f'<div class="bt-vbar{edge}" role="listitem" tabindex="0" aria-label="{esc(tip)}">'
+                        f'<i style="height:{max(2, round(visitors / peak * 100)) if visitors else 0}%">{label}</i>'
+                        f'<span class="bt-vbar-tip">{esc(tip)}</span></div>')
+        chart_html = (f'<div class="bt-chart"><div class="bt-chart-head"><b>Visitors per day</b>'
+                      f'<span>last {len(chart)} days</span></div>'
+                      f'<div class="bt-vbars" role="list">{"".join(bars)}</div>'
+                      f'<div class="bt-chart-axis"><span>{esc(short_day(chart[0][0], today))}</span>'
+                      f'<span>Today</span></div></div>')
+    else:
+        chart_html = hint(f"No visits counted in the last {len(chart)} days yet.")
+
+    week = s["week"]
+    devices = (f"{round(s['devices']['phone'] * 100 / week)}% phone · "
+               f"{round(s['devices']['computer'] * 100 / week)}% computer" if week else "No visits this week")
+    keen = len(owners & s["week_visitors"])
+    people = f"{len(owners)} {'person' if len(owners) == 1 else 'people'} · {keen} of this week's visitors"
+    if not s["saved"]:
+        since = "This restart (add DATABASE_URL to keep counts)"
+    elif not s["loaded"]:
+        since = "Loading the saved counts…"
+    else:
+        d = to_date(s["since"])
+        since = f"{d.day} {d:%b %Y}" if d else "Today"
+    rows = [("Phone or computer", devices + " (7 days)" if week else devices),
+            ("Have a watcher or tracker", people),
+            ("Counting since", since)]
+    grid = "".join(f"<div><dt>{esc(k)}</dt><dd>{esc(v)}</dd></div>" for k, v in rows)
+    note = hint("A visitor is a browser, so a phone and a laptop count as two. Your admin visits aren't counted.")
+    return f'<div class="bt-traffic"><div class="bt-tiles">{tiles_html}</div>{chart_html}<dl class="bt-health">{grid}</dl>{note}</div>'

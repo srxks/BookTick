@@ -13,7 +13,7 @@ from datetime import timedelta
 
 import gradio as gr
 
-from . import access, district, engine, tracker
+from . import access, district, engine, tracker, traffic
 from .actions import new_token
 from .names import name_for
 from .alerts import describe_results, sample_shows, send_task_notification
@@ -26,7 +26,8 @@ from .core import (add_log, date_label, dates_label, format_label, formats_label
                    task_formats, to_date, to_int, task_dates_label, tasks_lock, today_ist, wake_engine)
 from .storage import save_tasks
 from .views import (admin_status_html, callout, city_formats, engine_note_html, esc, hint, icon,
-                    logs_html, movie_catalog, show_groups, status_html, trackers_html, watcher_title, watchers_html)
+                    logs_html, movie_catalog, show_groups, status_html, trackers_html, traffic_html, watcher_title,
+                    watchers_html)
 
 SLOT_CHOICES = [(label, key) for key, label, _, _ in TIME_SLOTS]
 CITY_PREFIX = "city:"
@@ -78,9 +79,15 @@ def live_views(session, force=False):
 
 
 def poll_status(session):
+    """Every few seconds from each open tab: what changed, and (for the admin) the Traffic panel."""
     if not session or not session.get("owner"):
-        return session, keep(), keep(), keep(), keep()
-    return (session,) + live_views(session)
+        return session, keep(), keep(), keep(), keep(), keep()
+    if session.get("admin"):
+        panel = fresh(session, "traffic", traffic_html())
+    else:
+        traffic.seen(session["owner"])  # this browser still has BookTick open
+        panel = keep()
+    return (session,) + live_views(session) + (panel,)
 
 
 # ---------------------------------------------------------------------------
@@ -92,7 +99,8 @@ def admin_controls(session):
     return (gr.update(visible=admin),                                   # engine controls
             gr.update(visible=not admin and bool(access.ADMIN_KEY)),    # unlock form
             gr.update(visible=admin),                                   # sign-out button
-            gr.update(visible=admin))                                   # clear log button
+            gr.update(visible=admin),                                   # clear log button
+            gr.update(visible=admin))                                   # traffic panel
 
 
 def engine_button(session=None):
@@ -101,11 +109,15 @@ def engine_button(session=None):
     return gr.update(value="Pause all checking", variant="secondary")
 
 
-def on_page_load(identity):
+def on_page_load(identity, request: gr.Request = None):
     session = access.session_from_identity(identity)
     if not session["owner"]:  # the page script didn't run: watchers last for this tab only
         session["owner"] = access.digest(uuid.uuid4().hex, "owner")
     forget_admin = "-" if session.pop("admin_rejected", False) else keep()
+    if not session["admin"]:  # the admin's own visits aren't traffic
+        headers = getattr(request, "headers", None) or {}
+        traffic.visit(session["owner"], headers.get("user-agent", ""))
+        traffic.seen(session["owner"])
     # The name and ntfy topic this browser used last (or its own made-up name), for both forms.
     saved_name, saved_topic = access.saved_defaults(identity)
     name = saved_name or name_for(session["owner"])
@@ -118,6 +130,7 @@ def admin_login(key, session):
     session = dict(session or {})
     if access.check_admin(key):
         session["admin"] = True
+        traffic.forget(session.get("owner"))  # this browser is the admin's: not a visitor
         add_log("🔑 An admin signed in.", owners=())
         return ((session, key.strip(), "", admin_status_html(session), engine_note_html(session))
                 + admin_controls(session) + live_views(session, force=True))

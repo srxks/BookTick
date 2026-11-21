@@ -108,5 +108,7 @@ MAX_LOG_LINES = 2000          # kept in memory across everyone; each person sees
 
 # --- Storage --------------------------------------------------------------------
 DB_TABLE = "booktick_watchers"
+# Daily visitor counts for the admin's Traffic panel (traffic.py), next to the watchers.
+VISITS_TABLE = DB_TABLE.replace("watchers", "visits") if "watchers" in DB_TABLE else DB_TABLE[:56] + "_visits"
 TASKS_FILE = "booktick_watchers.json"
 LEGACY_TASKS_FILE = "district_tasks.json"  # file name used before the BookTick rename

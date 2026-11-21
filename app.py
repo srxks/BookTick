@@ -22,8 +22,9 @@ from booktick.district import city_label
 from booktick.engine import start_engine
 from booktick.storage import start_storage
 from booktick.theme import CSS, HEAD, favicon_file, theme
+from booktick.traffic import start_traffic
 from booktick.views import (about_html, admin_status_html, cinema_picker_html, date_picker_html, format_picker_html,
-                            engine_note_html, footer_html, header_html, icon, logs_skeleton, movie_picker_html,
+                            engine_note_html, footer_html, header_html, hint, icon, logs_skeleton, movie_picker_html,
                             phone_tip_html,
                             status_skeleton, step_head, watchers_skeleton)
 
@@ -227,6 +228,9 @@ with gr.Blocks(title=f"{APP_NAME} · Movie ticket alerts for District", theme=th
                                 info="Very frequent checks can get the Space blocked by District.",
                             )
                             toggle_engine_btn = gr.Button("Pause all checking", variant="secondary")
+                    with gr.Column(elem_classes="bt-step", visible=False) as traffic_panel:
+                        gr.HTML(step_head(icon("eye"), "Traffic", "Who's opening BookTick. Only the admin sees this."))
+                        traffic_box = gr.HTML(hint("Loading…"))
                     with gr.Column(elem_classes="bt-step"):
                         gr.HTML(step_head(icon("shield"), "Admin", "For whoever runs this Space."))
                         admin_status = gr.HTML(admin_status_html({}))
@@ -261,7 +265,7 @@ with gr.Blocks(title=f"{APP_NAME} · Movie ticket alerts for District", theme=th
     # --- Events ---------------------------------------------------------------
     pick_inputs = [cinema_value, cin_url_input, movie_value, formats_value, slots_input, target_date_input]
     channels = [ntfy_topic_input, tg_token_input, tg_chat_input, disc_hook_input]
-    admin_views = [engine_controls, unlock_row, lock_btn, clear_logs_btn]
+    admin_views = [engine_controls, unlock_row, lock_btn, clear_logs_btn, traffic_panel]
     live = [status_box, watchers_box, log_box, trackers_box]
     tr_channels = [tr_ntfy, tr_tg_token, tr_tg_chat, tr_discord]
 
@@ -348,7 +352,7 @@ with gr.Blocks(title=f"{APP_NAME} · Movie ticket alerts for District", theme=th
                              js=f"(v) => ({JS} && {JS}.date ? {JS}.date.sync(v) : [])")
 
     timer = gr.Timer(3)
-    timer.tick(h.poll_status, inputs=[session], outputs=[session] + live, show_progress="hidden")
+    timer.tick(h.poll_status, inputs=[session], outputs=[session] + live + [traffic_box], show_progress="hidden")
     demo.load(
         h.on_page_load, inputs=[identity_box],
         outputs=[session, admin_store, target_date_input, interval_slider, engine_note, toggle_engine_btn,
@@ -369,6 +373,7 @@ with gr.Blocks(title=f"{APP_NAME} · Movie ticket alerts for District", theme=th
 # --- Launch -------------------------------------------------------------------
 start_storage()
 start_engine()
+start_traffic()
 # launch() must start the app: ZeroGPU Spaces only accept apps started that way.
 demo.queue(default_concurrency_limit=8).launch(server_name="0.0.0.0", server_port=7860, favicon_path=favicon_file(),
                                                prevent_thread_lock=True)

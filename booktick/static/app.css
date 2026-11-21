@@ -614,6 +614,40 @@ a.bt-show:hover { border-color: var(--bt-brand); transform: translateY(-1px); bo
 .bt-admin-row { align-items: flex-end !important; }
 @media (max-width: 640px) { .bt-health { grid-template-columns: 1fr; } }
 
+/* ---------- traffic (admin) ---------- */
+.bt-tiles { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; margin-top: 4px; }
+.bt-tt { display: flex; flex-direction: column; gap: 2px; padding: 10px 12px; border-radius: 12px; min-width: 0;
+  background: var(--bt-surface-2); border: 1px solid var(--bt-line); }
+.bt-tt small { font-size: .68rem; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: var(--bt-muted); }
+.bt-tt b { font-size: 1.45rem; font-weight: 800; line-height: 1.15; color: var(--bt-text); font-variant-numeric: tabular-nums; }
+.bt-tt span { font-size: .76rem; color: var(--bt-muted); }
+.bt-chart { margin-top: 14px; padding: 12px 12px 8px; border-radius: 12px; background: var(--bt-surface-2);
+  border: 1px solid var(--bt-line); --bt-bar: #f9573a; --bt-bar-hover: #d93a20; }
+.dark .bt-chart { --bt-bar: #f35335; --bt-bar-hover: #ff7a5c; }
+.bt-chart-head { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; font-size: .78rem; color: var(--bt-muted); }
+.bt-chart-head b { font-size: .85rem; color: var(--bt-text); }
+.bt-vbars { display: flex; align-items: flex-end; gap: 2px; height: 110px; padding-top: 20px; border-bottom: 1px solid var(--bt-line); }
+.bt-vbar { position: relative; flex: 1 1 0; min-width: 0; height: 100%; display: flex; align-items: flex-end;
+  justify-content: center; outline: none; cursor: default; }
+.bt-vbar i { position: relative; display: block; width: 100%; max-width: 26px; border-radius: 4px 4px 0 0;
+  background: var(--bt-bar); transition: background .15s; }
+.bt-vbar:hover i, .bt-vbar:focus-visible i { background: var(--bt-bar-hover); }
+.bt-vbar em { position: absolute; bottom: 100%; left: 50%; transform: translateX(-50%); padding-bottom: 3px;
+  font-style: normal; font-size: .72rem; font-weight: 700; color: var(--bt-text); font-variant-numeric: tabular-nums; }
+.bt-vbar-tip { position: absolute; bottom: calc(100% + 4px); left: 50%; transform: translateX(-50%); z-index: 5;
+  padding: 6px 9px; border-radius: 8px; white-space: nowrap; pointer-events: none; opacity: 0; transition: opacity .12s;
+  font-size: .74rem; font-weight: 600; color: var(--bt-text); background: var(--bt-pop-bg);
+  border: 1px solid var(--bt-pop-line); box-shadow: var(--bt-pop-shadow); }
+.bt-vbar.is-start .bt-vbar-tip { left: 0; transform: none; }
+.bt-vbar.is-end .bt-vbar-tip { left: auto; right: 0; transform: none; }
+.bt-vbar:hover .bt-vbar-tip, .bt-vbar:focus-visible .bt-vbar-tip { opacity: 1; }
+.bt-chart-axis { display: flex; justify-content: space-between; padding-top: 5px; font-size: .72rem; color: var(--bt-muted); }
+.bt-traffic .bt-hint { margin-top: 10px; }
+@media (max-width: 640px) {
+  .bt-tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .bt-vbars { height: 90px; }
+}
+
 /* ---------- new watcher form + how to use tab ---------- */
 .bt-form { max-width: 880px; margin: 0 auto; }
 .bt-guide { max-width: 880px; margin: 0 auto; display: flex; flex-direction: column; gap: 14px; color: var(--bt-text); }
