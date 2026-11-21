@@ -111,6 +111,9 @@ HEAD = "\n".join([
     '<meta name="theme-color" content="#12132a">',
     # Gradio scopes app.css inside the page, so the page's own side padding is set here.
     "<style>@media (max-width: 640px) { gradio-app .gradio-container.app { padding-left: 12px !important; padding-right: 12px !important; } }</style>",
+    # On a Space, Gradio pins a "user/Space ♡" badge over the page's top-right corner (the
+    # header's own buttons sit there). Hidden here: app.css is scoped and can't reach it.
+    "<style>#huggingface-space-header { display: none !important; }</style>",
     f"<script>window.BT_ICONS = {json.dumps(ICON_SVGS)};</script>",
     "<script>",
     read_static("app.js"),
