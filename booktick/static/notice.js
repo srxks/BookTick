@@ -12,8 +12,21 @@
     box.setAttribute("aria-modal", "true");
     box.setAttribute("aria-labelledby", "bt-notice-title");
     box.innerHTML = '<button type="button" class="bt-notice-x" aria-label="Close">×</button>' +
-      '<b class="bt-notice-title" id="bt-notice-title"></b>';
+      '<div class="bt-notice-head"><span class="bt-notice-posters"></span>' +
+      '<b class="bt-notice-title" id="bt-notice-title"></b></div>';
     box.querySelector(".bt-notice-title").textContent = note.title || "";
+    const posters = box.querySelector(".bt-notice-posters");
+    (note.posters || []).forEach(([title, src]) => {  // the movies it's about, beside the title
+      if (!/^https:\/\//.test(src || "")) return;
+      const img = document.createElement("img");
+      img.src = src;
+      img.alt = title;
+      img.width = 44;
+      img.height = 64;
+      img.onerror = () => img.remove();
+      posters.appendChild(img);
+    });
+    if (!posters.children.length) posters.remove();
     // The body: one paragraph, or a list of them.
     (Array.isArray(note.body) ? note.body : [note.body]).forEach((text) => {
       const p = document.createElement("p");

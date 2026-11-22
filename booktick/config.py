@@ -37,16 +37,13 @@ NOTICE = {
         "Using ntfy? Your watcher is paused for now. Tap Edit on it, tap Connect ntfy in the ntfy tab (one tap, "
         "free), and save. It starts watching again right away.",
     ],
-    "link": {"text": "Follow @booktick_chennai on Telegram",
-             "url": "https://t.me/booktick_chennai",
-             "lead": "Booking updates for Doomsday and Dune in Chennai, in one channel:",
-             # District's posters (its CDN), shown beside the link
-             "posters": [
-                 ["Avengers: Doomsday", "https://cdn.district.in/movies-assets/images/cinema/"
-                                        "avenger-%20(1)-3e6ab470-d6ae-11f1-9d08-63dbb7fa7e8c.jpg"],
-                 ["Dune: Part Three", "https://cdn.district.in/movies-assets/images/cinema/"
-                                      "dune-3-b6b76310-d2a3-11f1-8420-573362bdcd46.jpg"],
-             ]},
+    # District's posters (its CDN), beside the title
+    "posters": [
+        ["Avengers: Doomsday", "https://cdn.district.in/movies-assets/images/cinema/"
+                               "avenger-%20(1)-3e6ab470-d6ae-11f1-9d08-63dbb7fa7e8c.jpg"],
+        ["Dune: Part Three", "https://cdn.district.in/movies-assets/images/cinema/"
+                             "dune-3-b6b76310-d2a3-11f1-8420-573362bdcd46.jpg"],
+    ],
     "seconds": 15,
 }
 

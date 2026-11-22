@@ -33,3 +33,5 @@
 .bt-notice-card-text span { font-size: .82rem; line-height: 1.4; color: rgba(255, 255, 255, .78); }
 .bt-notice-card-text b { font-size: .9rem; font-weight: 800; color: #7cc8f0; }
 @media (prefers-reduced-motion: reduce) { .bt-notice, .bt-notice-shade { transition: opacity .2s ease; } .bt-notice { transform: none; } }
+.bt-notice-head { display: flex; align-items: center; gap: 16px; padding-right: 36px; }
+.bt-notice-head .bt-notice-title { padding-right: 0; }
