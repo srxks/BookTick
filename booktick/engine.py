@@ -190,8 +190,11 @@ def check_task(task, page, date, place, shows, send=True):
         pages = task.setdefault("page_seats", {})
         # District can list shows with seats before the cinema takes bookings. A page that had no
         # seats at the last check counts as open once a seat page there opens (held until then).
+        # Not where bookings are already known open (its city's listings, or a cinema that had
+        # seats): after a restart every page looks new, and holding its shows would read as closing.
+        known_open = task.get("phase") == "open" and (entry is None or page_base(page) in (task.get("open_places") or []))
         held = None
-        if open_now and not any(n > 0 for n in (pages.get(page) or {}).values()):
+        if not known_open and open_now and not any(n > 0 for n in (pages.get(page) or {}).values()):
             verdict, why = onsale.verdict(open_now, date, page, check_again)
             if verdict != "yes":
                 held = (verdict, len(open_now), why)
