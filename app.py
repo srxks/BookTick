@@ -155,7 +155,7 @@ with gr.Blocks(title=f"{APP_NAME} · Movie ticket alerts for District", theme=th
             watchers_box = live_region("watchers", watchers_skeleton())
 
         # --- Seat tracker ----------------------------------------------------
-        with gr.Tab("Seat tracker", id="tracker", elem_id="tab-tracker") as tracker_tab:
+        with gr.Tab("Seat tracker", id="tracker", elem_id="tab-tracker", visible=False) as tracker_tab:  # admin only
             trackers_box = live_region("trackers", "")
             with gr.Row(equal_height=False):
                 with gr.Column(min_width=340, elem_classes=["bt-stack", "bt-form"]):
@@ -269,7 +269,7 @@ with gr.Blocks(title=f"{APP_NAME} · Movie ticket alerts for District", theme=th
     # --- Events ---------------------------------------------------------------
     pick_inputs = [cinema_value, cin_url_input, movie_value, formats_value, slots_input, target_date_input]
     channels = [ntfy_topic_input, tg_token_input, tg_chat_input, disc_hook_input]
-    admin_views = [engine_controls, unlock_row, lock_btn, clear_logs_btn, traffic_panel]
+    admin_views = [engine_controls, unlock_row, lock_btn, clear_logs_btn, traffic_panel, tracker_tab]
     live = [status_box, watchers_box, log_box, trackers_box]
     tr_channels = [tr_ntfy, tr_tg_token, tr_tg_chat, tr_discord]
 

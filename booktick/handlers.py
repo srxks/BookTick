@@ -101,7 +101,8 @@ def admin_controls(session):
             gr.update(visible=not admin and bool(access.ADMIN_KEY)),    # unlock form
             gr.update(visible=admin),                                   # sign-out button
             gr.update(visible=admin),                                   # clear log button
-            gr.update(visible=admin))                                   # traffic panel
+            gr.update(visible=admin),                                   # traffic panel
+            gr.update(visible=admin))                                   # Seat tracker tab
 
 
 def engine_button(session=None):
@@ -948,6 +949,8 @@ def tracker_cinema_change(city, cinema_value):
 
 
 def test_tracker_channels(session, user_name, cinema_value, ntfy_top, tg_tok, tg_chat, disc_url):
+    if not (session or {}).get("admin"):
+        return callout("err", "Seat tracker is for the admin", "Sign in as the admin under Settings to use it.")
     return test_user_notification(session, user_name, None, cinema_value, ntfy_top, tg_tok, tg_chat, disc_url)
 
 
@@ -978,6 +981,8 @@ def add_tracker(session, user_name, cinema_value, day, fmt_val, movie, ntfy_top,
     fail = lambda title, body: (callout("err", title, body), keep())  # noqa: E731
     if not session.get("owner"):
         return fail("Reload the page", "BookTick couldn't tell which trackers are yours. Reload and try again.")
+    if not session.get("admin"):  # the Seat tracker is the admin's only (the tab is hidden for everyone else)
+        return fail("Seat tracker is for the admin", "Sign in as the admin under Settings to use it.")
     url = district.clean_cinema_url(cinema_value)
     if not url:
         return fail("Which cinema?", "Pick a cinema from the list.")
