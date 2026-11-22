@@ -192,7 +192,7 @@ def check_task(task, page, date, place, shows, send=True):
         # seats at the last check counts as open once a seat page there opens (held until then).
         # Not where bookings are already known open (its city's listings, or a cinema that had
         # seats): after a restart every page looks new, and holding its shows would read as closing.
-        known_open = task.get("phase") == "open" and (entry is None or page_base(page) in (task.get("open_places") or []))
+        known_open = task.get("phase") == "open" and (entry is None or page_base(page) in (task.get("seen_open") or []))
         held = None
         if not known_open and open_now and not any(n > 0 for n in (pages.get(page) or {}).values()):
             verdict, why = onsale.verdict(open_now, date, page, check_again)
@@ -202,7 +202,9 @@ def check_task(task, page, date, place, shows, send=True):
                 open_now = alert_shows = []
         pages[page] = seat_counts(matched)
         expected = set(task.get("expected_pages") or [page])
-        known = {p: pages[p] for p in expected if p in pages}
+        # A page held for its seat page check isn't known yet: its shows aren't gone, just not
+        # confirmed, so it can't make every page read as closed.
+        known = {p: pages[p] for p in expected if p in pages and not (held and p == page)}
         is_open = any(n > 0 for seats in known.values() for n in seats.values())
         phase = task.get("phase") or "waiting"
         # When each page's last matching show starts. Once that's (nearly) here, shows going off
@@ -311,7 +313,9 @@ def check_task(task, page, date, place, shows, send=True):
         # Rows picked (rows.py): "seats released" comes from those rows, not the counts. A show on a
         # picked screen whose count went up gets its seats read in the background and compared.
         row_checks = []
-        if task.get("rows") and not city_page:
+        # When seat pages can't be read (seatmap.struggling: e.g. District asking the server to log
+        # in), a watcher with rows keeps the plain count-based "seats released" alerts instead.
+        if task.get("rows") and not city_page and seatmap.enabled() and not seatmap.struggling():
             if (base is not None and phase == "open" and not settling and need > 0 and quiet
                     and now - task.get("last_more_ts", 0) >= SEATS_BACK_GAP):
                 row_checks = [s for s in open_now if rows.picked(task, s) and base.get(s["url"]) is not None
@@ -385,7 +389,8 @@ def check_task(task, page, date, place, shows, send=True):
                 and now - task.get("last_alert_ts", 0) >= state["interval_sec"] * 0.8):
             event = "reminder"  # at most one per round, even when several pages are open
             task["reminders_left"] -= 1
-        if task.get("rows") and not city_page and need > 0 and task.get("phase") == "open":
+        if (task.get("rows") and not city_page and need > 0 and task.get("phase") == "open"
+                and not seatmap.struggling()):  # no reads piling up on a seat reader that can't read
             ask_rows(task, open_now, row_checks, where, date, entry)
         if entry is None and city and told != task.get("told_cinemas"):
             task["told_cinemas"] = told
@@ -673,7 +678,14 @@ def plan(active, today):
     for task in active:
         jobs = page_jobs(task, today)
         # Bookings count as closed only once every one of these pages shows no seats.
-        task["expected_pages"] = [page for kind, page, _ in jobs if kind != "list"]
+        expected = [page for kind, page, _ in jobs if kind != "list"]
+        city = task.get("city")
+        if task.get("scope") == "city" and city and district.peek(f"city:{city}") is None:
+            # The city's listings haven't loaded yet (just after a restart), so its city pages
+            # aren't known: waiting on the listings too means its own cinemas alone can't read as
+            # every page closed.
+            expected.append(f"list:{city}")
+        task["expected_pages"] = expected
         for kind, page, date in jobs:
             job = pages.setdefault(page, {"kind": kind, "date": date, "city": task.get("city"), "tasks": []})
             job["tasks"].append(task)

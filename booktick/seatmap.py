@@ -76,8 +76,13 @@ def diagnose(page, seen, error):
     except Exception as e:
         title, text, where = f"(couldn't read the page: {e})", "", ""
     calls = "; ".join(f"{status} {method} {u.split('?')[0][-70:]}" for status, method, u in seen[-15:])
+    try:  # what the page looks like, kept like a seat map image for a couple of days
+        shot = image_url(store_image(page.screenshot(full_page=True), {"url": where}, 0, 0))
+    except Exception as e:
+        shot = f"(no screenshot: {shorten(e, 80)})"
     print(f"SEAT PAGE DIAGNOSIS: {shorten(error, 120)} | url={where[:120]} | title={title[:100]!r} | "
-          f"text={' '.join(text.split())[:300]!r} | district responses ({len(seen)}): {calls}", flush=True)
+          f"text={' '.join(text.split())[:300]!r} | screenshot={shot} | district responses ({len(seen)}): {calls}",
+          flush=True)
 
 
 def struggling():
