@@ -5,8 +5,8 @@ import threading
 import time
 from datetime import datetime, timedelta, timezone
 
-from .config import (DEFAULT_INTERVAL, FORMATS, MAX_LOG_LINES, MAX_RANGE_DAYS, SEATMAPS, SEATS_MIN_CHOICES,
-                     SEATS_MIN_SAVED)
+from .config import (DEFAULT_INTERVAL, FORMATS, MAX_LOG_LINES, MAX_RANGE_DAYS, PRIORITY_DELAY, SEATMAPS,
+                     SEATS_MIN_CHOICES, SEATS_MIN_SAVED)
 
 # ---------------------------------------------------------------------------
 # Time: everything is shown in Indian Standard Time
@@ -37,6 +37,7 @@ state = {
     "paused": False,
     "interval_sec": DEFAULT_INTERVAL,
     "seatmaps": SEATMAPS,  # seat maps after alerts (Settings, for the admin)
+    "priority_delay": PRIORITY_DELAY,  # seconds everyone else waits behind priority people (Settings)
     "check_count": 0,
     "last_check_time": None,
     "logs": [],

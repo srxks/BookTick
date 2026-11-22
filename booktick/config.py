@@ -93,7 +93,12 @@ MAX_SEATMAPS = 8             # seat maps sent when bookings open: one per matchi
 SEATMAPS = os.environ.get("SEATMAPS", "").strip().lower() in ("1", "on", "true", "yes")
 # Browsers reading District's seat pages side by side (on-sale checks, rows, trackers, seat maps):
 # about 250 MB of memory each. The SEAT_READERS variable on the Space sets it.
-SEAT_READERS = env_int("SEAT_READERS", 3, 1, 6)
+SEAT_READERS = env_int("SEAT_READERS", 4, 1, 6)
+# Priority people (the admin marks them on a watcher card) hear first: everyone else's alerts wait
+# this many seconds, while a priority person watches the same movie. The admin changes it in
+# Settings until the next restart; the PRIORITY_DELAY variable on the Space sets where it starts.
+PRIORITY_DELAY = env_int("PRIORITY_DELAY", 60, 0, 600)
+PRIORITY_DELAY_CHOICES = [0, 15, 30, 60, 90, 120, 180, 300]
 RELEASE_GAP_DAYS = 45        # show dates this far from the movie's release get a warning (release.py)
 
 # --- Seat tracker ---------------------------------------------------------------

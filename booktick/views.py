@@ -11,7 +11,7 @@ from . import access, catchup, district, engine, release, seatmap, tracker, traf
 from .alerts import cinema_short
 from .rows import row_key, summary as rows_summary
 from .config import (ADMIN_KEY, APP_NAME, APP_TAGLINE, AUTHOR_NAME, DATABASE_URL, GITHUB_AVATAR, GITHUB_URL,
-                     NTFY_LOW_LEFT,
+                     NTFY_LOW_LEFT, PRIORITY_DELAY_CHOICES,
                      BASE_FORMATS, FORMATS, MAX_CINEMAS_PER_WATCHER, MAX_RANGE_DAYS, SEATS_MIN_CHOICES, TIME_SLOTS)
 from .core import (ago, date_is_past, dates_label, fmt_clock, fmt_price, formats_label, logs_for, now_ist, plural,
                    seats_min, seats_min_label, shorten, state, task_cinemas, task_dates, today_ist,
@@ -735,9 +735,15 @@ def seats_min_html(task_id, t):
 
 
 def admin_meta(task_id, task):
-    """For admins: when the watcher was added, and its id (the same one the database uses)."""
+    """For admins: when the watcher was added, its id (the same one the database uses), and the
+    priority switch for its person."""
     added = f"Added {esc(task.get('created_at') or '')} · " if task.get("created_at") else ""
-    return f'<div class="bt-admin-meta">{added}Watcher <code>{esc(task_id)}</code></div>'
+    star = ""
+    if task.get("owner") and not tracker.is_tracker(task):
+        star = (f' · <button type="button" class="bt-link" data-bt-action="priority" data-bt-id="{esc(task_id)}" '
+                f'title="Priority people are alerted first; everyone else waits the head start set in Settings">'
+                f'{"⭐ Priority person · stop" if task.get("priority") else "☆ Make priority person"}</button>')
+    return f'<div class="bt-admin-meta">{added}Watcher <code>{esc(task_id)}</code>{star}</div>'
 
 
 _card_errors = set()  # watchers whose card failed, so the error is printed once, not on every refresh
@@ -1229,6 +1235,13 @@ def engine_note_html(session):
             reader += " · struggling: openings alert without the seat page check"
         rows.append(("Seat reader", reader))
     grid = "".join(f"<div><dt>{k}</dt><dd>{esc(v)}</dd></div>" for k, v in rows)
+    delay = to_int(state.get("priority_delay")) or 0
+    people_first = len({t.get("owner") for t in everything if t.get("priority") and t.get("owner")})
+    options = "".join(f'<option value="{n}"{" selected" if n == delay else ""}>{f"{n} s" if n else "Off"}</option>'
+                      for n in sorted(set(PRIORITY_DELAY_CHOICES) | {delay}))
+    grid += (f'<div><dt>Priority head start</dt><dd><span class="bt-seatsmin-pick"><select data-bt-pick="priodelay" '
+             f'data-bt-id="all" aria-label="Priority head start">{options}</select>{icon("chevron-down")}</span> · '
+             f'{people_first} priority {"person" if people_first == 1 else "people"} (⭐ on a watcher card)</dd></div>')
     on = state.get("seatmaps")
     grid += (f'<div><dt>Seat maps after alerts</dt><dd>{"On" if on else "Off"} · <button type="button" class="bt-link" '
              f'data-bt-action="seatmaps" data-bt-id="all">Turn {"off" if on else "on"}</button></dd></div>')

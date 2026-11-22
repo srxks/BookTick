@@ -602,7 +602,10 @@ def add_new_watcher(session, user_name, cinema_value, cin_url, movie_names, form
         if limit:
             return fail("Can't add another watcher yet" if len(fresh_ones) < 2 else "Can't add that many watchers",
                         esc(limit))
+        first = any(t.get("priority") for t in state["tasks"].values() if t.get("owner") == session["owner"])
         for task in fresh_ones:
+            if first:
+                task["priority"] = True  # a priority person's new watchers alert first too
             state["tasks"][task["id"]] = task
         save_tasks()
     created = fresh_ones
@@ -885,6 +888,29 @@ def describe(task):
     return f"the {watcher_title(task)} watcher", "watcher"
 
 
+def set_priority(task_id):
+    """Make this watcher's person a priority person (every watcher of theirs, and the ones they add
+    later, alert first), or stop. (ok, message)"""
+    with tasks_lock:
+        task = state["tasks"].get(task_id)
+        owner = (task or {}).get("owner")
+        if not owner:
+            return False, "That watcher no longer exists."
+        on = not task.get("priority")
+        mine = [t for t in state["tasks"].values() if t.get("owner") == owner]
+        for t in mine:
+            if on:
+                t["priority"] = True
+            else:
+                t.pop("priority", None)
+        save_tasks()
+        name = task.get("user_label") or "This person"
+    add_log(f"⭐ {name} {'is now a priority person' if on else 'is no longer a priority person'} "
+            f"({plural(len(mine), 'watcher')}).", owners=())
+    return True, (f"{name} hears first now ({plural(len(mine), 'watcher')})." if on
+                  else f"{name} is alerted with everyone else now.")
+
+
 def toggle_watcher(task):
     status = task.get("status")
     name, what = describe(task)
@@ -996,6 +1022,22 @@ def run_watcher_action(payload, session):
         session.get("sent", {}).clear()
         views = live_views(session)
         return (session,) + views[:2] + (engine_note_html(session), engine_button(), views[3])
+    if action == "priodelay":  # Settings: how long everyone else waits behind priority people (the admin only)
+        n = to_int(value)
+        if session.get("admin") and n is not None and 0 <= n <= 600:
+            state["priority_delay"] = n
+            add_log(f"⭐ Everyone else's alerts now wait {n} s behind priority people." if n
+                    else "⭐ Priority head start off: everyone is alerted at once.", owners=())
+            toast(True, f"Priority head start: {n} seconds." if n else "Priority head start off.")
+        return (session, keep(), keep(), engine_note_html(session), keep(), keep())
+    if action == "priority":  # a card: make its person a priority person, or not (the admin only)
+        if not session.get("admin"):
+            toast(False, "Only the admin can do that.")
+            return (session, keep(), keep(), keep(), keep(), keep())
+        toast(*set_priority(task_id))
+        session.get("sent", {}).clear()
+        views = live_views(session)
+        return (session,) + views[:2] + (engine_note_html(session), keep(), views[3])
     if action == "seatmaps":  # Settings: seat maps after alerts, on or off (the admin only)
         if session.get("admin"):
             state["seatmaps"] = not state.get("seatmaps")

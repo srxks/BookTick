@@ -469,8 +469,8 @@ def rows_alert(task_id, show, where, date, cinema_url, text):
             task["action_token"] = new_token()
         save_tasks()
         snapshot = dict(task)
-    outbox.send(task_id, functools.partial(deliver, snapshot, "rows_back", record, [show], where, max_alerts, None,
-                                           date, cinema_url, note=text))
+    dispatch(snapshot, functools.partial(deliver, snapshot, "rows_back", record, [show], where, max_alerts, None,
+                                         date, cinema_url, note=text))
 
 
 def deliver(snapshot, event, record, alert_shows, place_name, max_alerts, reason, date, cinema_url, note=None):
@@ -697,16 +697,47 @@ def blocked_status(err):
     return status if status in (403, 429) else None
 
 
+def same_movie(a, b):
+    """Do two watchers look for the same movie? A watcher for any movie matches every one."""
+    ka, kb = set(split_keywords(a.get("movie_filter"))), set(split_keywords(b.get("movie_filter")))
+    return not ka or not kb or bool(ka & kb)
+
+
+def priority_wait(task):
+    """Seconds this watcher's alert waits: none for a priority person (the admin marks them), and
+    for everyone else the admin's head start (Settings), but only while a priority person has a
+    running watcher for the same movie. With nobody to go first, nobody waits."""
+    delay = to_int(state.get("priority_delay")) or 0
+    if delay <= 0 or task.get("priority"):
+        return 0
+    with tasks_lock:
+        ahead = any(t.get("priority") and t.get("status") == "Active" and t.get("owner") != task.get("owner")
+                    and same_movie(t, task) for t in state["tasks"].values())
+    return delay if ahead else 0
+
+
+def dispatch(task, delivery):
+    """Send an alert in the background (outbox.py), after the priority head start if it has one."""
+    wait = priority_wait(task)
+    if wait <= 0:
+        outbox.send(task.get("id"), delivery)
+        return
+    timer = threading.Timer(wait, outbox.send, args=(task.get("id"), delivery))
+    timer.daemon = True
+    timer.start()
+
+
 def check_page(page, job, place, shows):
     """One page's shows, past each watcher (and seat tracker) on it. Their alerts go out side by
-    side in the background (outbox.py): nobody's alert waits for anyone else's."""
+    side in the background (outbox.py): nobody's alert waits for anyone else's, except behind
+    priority people (priority_wait)."""
     for task in job["tasks"]:
         if tracker.is_tracker(task):
             tracker.observe(task, place, [s for s in shows if wanted(task, s, job["date"])])
         else:
             delivery = check_task(task, page, job["date"], place, shows, send=False)
             if delivery:
-                outbox.send(task.get("id"), delivery)
+                dispatch(task, delivery)
 
 
 def run_page(page, job):
