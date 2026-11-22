@@ -468,6 +468,14 @@ def read_watcher_form(session, cinema_value, cin_url, movie_names, formats, slot
     return settings, movies, None
 
 
+def topic_taken(topic):
+    """Why someone else's ntfy topic won't do (duplicates.topic_clash)."""
+    suggestion = f"{re.sub(r'[^A-Za-z0-9_-]', '', topic or 'my_tickets')[:50]}_{uuid.uuid4().int % 9000 + 1000}"
+    return (f"Someone else already uses the ntfy topic <b>{esc(topic)}</b> for a different watcher, so you'd get "
+            f"their alerts and they'd get yours. Pick a topic of your own, like <code>{esc(suggestion)}</code>, "
+            "subscribe to it in the ntfy app, and enter it here.")
+
+
 def already_watching(twins):
     """The New watcher form's answer when each movie picked has a watcher like it already."""
     see = f'<button type="button" class="bt-link" data-bt-goto="watchers">See {"it" if len(twins) == 1 else "them"} in Watchers{icon("arrow")}</button>'
@@ -517,6 +525,8 @@ def add_new_watcher(session, user_name, cinema_value, cin_url, movie_names, form
         )
         created.append(task)
     with tasks_lock:  # checked and added in one go, so tapping Start twice can't make two
+        if any(duplicates.topic_clash(task, state["tasks"].values()) for task in created):  # someone else's topic
+            return fail("Pick your own ntfy topic", topic_taken(settings["ntfy_topic"]))
         twins, fresh_ones = [], []
         for task in created:
             twin = duplicates.twin_of(task, list(state["tasks"].values()) + fresh_ones)
@@ -728,6 +738,9 @@ def edit_watcher(task_id, session, user_name, cinema_value, cin_url, movie_names
         if live is None:
             return fail("That watcher is gone", "It was deleted while you were editing it.")
         future = dict(after, status="Active" if revive else live.get("status"))
+        topic_changed = (task.get("ntfy_topic") or "").strip().lower() != (after.get("ntfy_topic") or "").strip().lower()
+        if (restart or topic_changed) and duplicates.is_open_watcher(future) and                 duplicates.topic_clash(future, state["tasks"].values()):
+            return fail("Pick your own ntfy topic", topic_taken(after.get("ntfy_topic")))
         twin = duplicates.twin_of(future, state["tasks"].values(), skip_id=task_id) if restart else None
         if twin and duplicates.is_open_watcher(future):
             return fail("You already have this watcher",

@@ -108,3 +108,26 @@ def merge_all(tasks):
         add_log(f"🧹 [{kept.get('user_label') or 'Watcher'}] You had {len(copies)} copies of the {what} watcher, so "
                 f"they're one now, with every alert channel they had. Each alert comes once.", (kept.get("owner"),))
     return removed
+
+
+def settings_key(task):
+    """What a watcher looks for, whoever it belongs to."""
+    return watch_key(dict(task, owner=None))
+
+
+def topic_clash(task, tasks):
+    """Another person's open watcher on the same ntfy topic that looks for something else, or None.
+    An ntfy topic is just a name: everyone subscribed to it gets every message sent to it. Friends
+    sharing one for the same watcher is fine; a different watcher would send each its alerts."""
+    topic = (task.get("ntfy_topic") or "").strip().lower()
+    if not topic:
+        return None
+    wants = settings_key(task)
+    for other in tasks:
+        if other is task or other.get("id") == task.get("id") or not is_open_watcher(other):
+            continue
+        if other.get("owner") == task.get("owner") or (other.get("ntfy_topic") or "").strip().lower() != topic:
+            continue
+        if settings_key(other) != wants:
+            return other
+    return None
