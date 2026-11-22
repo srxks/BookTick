@@ -145,6 +145,14 @@ with gr.Blocks(title=f"{APP_NAME} · Movie ticket alerts for District", theme=th
                                  "seats back at once (unblocked, or back from sold out). Booking for 10? Set 10, and "
                                  "a seat or two coming back won't disturb you. 0 turns these alerts off.",
                         )
+                        with gr.Accordion("Only seats in certain rows (optional)", open=False,
+                                          elem_classes="bt-accordion", elem_id="bt-rows-acc"):
+                            gr.HTML('<p class="bt-hint">For one cinema: pick from which row to which row. Seats '
+                                    'released alerts then come only when that many seats are free <b>next to each '
+                                    'other</b> in those rows. An IMAX watcher sees just the IMAX screen.</p>'
+                                    '<div id="bt-rows-now" class="bt-rows-now"></div>', elem_classes="bt-root-html")
+                            rows_btn = gr.Button("Show rows", variant="secondary", size="sm", elem_id="bt-rows-btn")
+                            rows_out = gr.HTML(elem_id="bt-rows-preview")
                         with gr.Row(elem_classes="bt-cta-row"):
                             test_notify_btn = gr.Button("Send test alert", variant="secondary", scale=1, min_width=150,
                                                         elem_id="bt-test-btn")
@@ -264,6 +272,7 @@ with gr.Blocks(title=f"{APP_NAME} · Movie ticket alerts for District", theme=th
     cinema_catalog = hidden_box("bt-cinema-catalog")
     cinema_add = hidden_box("bt-cinema-add")  # a pasted link, for the picker to add
     formats_value = hidden_box("bt-formats-value", "[]")  # [] means any format
+    rows_value = hidden_box("bt-rows-value")  # rows picked per screen (rows.py), "" for any seats
     action_box = hidden_box("bt-action")
     action_btn = gr.Button("Run action", elem_id="bt-action-btn", elem_classes="bt-hidden")
     edit_box = hidden_box("bt-edit")  # the watcher whose Edit button was tapped…
@@ -290,6 +299,11 @@ with gr.Blocks(title=f"{APP_NAME} · Movie ticket alerts for District", theme=th
     # New posters to pick from (a new city or cinema): the page script redraws the picker.
     movie_catalog.change(None, inputs=[movie_catalog], js=f"(v) => ({JS} && {JS}.movies ? {JS}.movies.load(v) : [])")
     preview_btn.click(h.preview_shows, inputs=pick_inputs, outputs=[preview_out])
+    rows_reread = f"(v) => ({JS} && {JS}.rows ? {JS}.rows.reread(v) : [])"
+    rows_btn.click(h.load_rows, inputs=[cinema_value, cin_url_input, formats_value, target_date_input, rows_value],
+                   outputs=[rows_out]).then(None, inputs=[rows_value], js=rows_reread)
+    # Rows filled in (a watcher being edited, or put back): the page script redraws what's picked.
+    rows_value.change(None, inputs=[rows_value], js=rows_reread)
     test_notify_btn.click(
         h.test_user_notification, inputs=[session, user_name_input, cinema_value, cin_url_input] + channels,
         outputs=[add_result_lbl],
@@ -297,7 +311,7 @@ with gr.Blocks(title=f"{APP_NAME} · Movie ticket alerts for District", theme=th
     # Editing a watcher fills the form in (FORM_FIELDS, in handlers.FORM_KEYS order with the
     # city's lists after the city), and Save changes or Cancel puts back what it held before.
     form_now = [city_input, cinema_value, cin_url_input, movie_value, formats_value, slots_input, target_date_input,
-                max_alerts_slider, seats_min_input, user_name_input] + channels
+                max_alerts_slider, seats_min_input, user_name_input] + channels + [rows_value]
     form_fields = [city_input, cinema_catalog, movie_catalog, cinema_info] + form_now[1:]
     edit_mode = [edit_info, edit_banner, add_task_btn, cancel_edit_btn]
     edit_loaded = dict(fn=None, inputs=[edit_info], js=f"(m) => ({JS} && {JS}.edit ? {JS}.edit.loaded(m) : [])")
@@ -307,7 +321,7 @@ with gr.Blocks(title=f"{APP_NAME} · Movie ticket alerts for District", theme=th
         return f"(...a) => {{ if ({JS} && {JS}.edit) {JS}.edit.hold(); return a.slice(0, {n}); }}"
 
     save_inputs = ([session, user_name_input] + pick_inputs[:5] + [target_date_input, max_alerts_slider, seats_min_input]
-                   + channels + [city_input])
+                   + channels + [rows_value, city_input])
     add_task_btn.click(
         h.save_watcher, inputs=save_inputs,
         outputs=[add_result_lbl, watchers_box, status_box, session] + edit_mode + form_fields, js=hold(len(save_inputs)),

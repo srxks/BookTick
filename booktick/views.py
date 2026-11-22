@@ -7,8 +7,9 @@ import traceback
 from collections import Counter
 from datetime import datetime, timedelta
 
-from . import access, catchup, district, engine, seatmap, tracker, traffic
+from . import access, catchup, district, engine, release, seatmap, tracker, traffic
 from .alerts import cinema_short
+from .rows import row_key, summary as rows_summary
 from .config import (ADMIN_KEY, APP_NAME, APP_TAGLINE, AUTHOR_NAME, DATABASE_URL, GITHUB_AVATAR, GITHUB_URL,
                      NTFY_LOW_LEFT,
                      BASE_FORMATS, FORMATS, MAX_CINEMAS_PER_WATCHER, MAX_RANGE_DAYS, SEATS_MIN_CHOICES, TIME_SLOTS)
@@ -598,7 +599,85 @@ def city_open_html(task_id, t):
 ALERT_NAMES = {"opened": "Bookings open", "reopened": "Reopened", "reminder": "Reminder", "more_seats": "More seats",
                "also_open": "New cinema open", "spread": "More cinemas open", "new_shows": "New shows",
                "seats_back": "Seats released", "closed": "Closed", "cinema_closed": "Cinema closed",
-               "cinema_reopened": "Cinema reopened", "catchup": "Missed alert, sent again"}
+               "cinema_reopened": "Cinema reopened", "catchup": "Missed alert, sent again",
+               "rows_back": "Seats in your rows"}
+
+
+def screens_name(names):
+    """'Screen 1', 'Screens 5 & 6', 'Screens 2, 3 & 4'."""
+    titles = [str(n).title() for n in names]
+    if len(titles) == 1:
+        return titles[0]
+    words = [t.rsplit(" ", 1) for t in titles]
+    if all(len(w) == 2 and w[0] == words[0][0] for w in words):
+        titles = [f"{words[0][0]}s {words[0][1]}"] + [w[1] for w in words[1:]]
+    return ", ".join(titles[:-1]) + " & " + titles[-1]
+
+
+def rows_map_html(sections):
+    """One screen drawn small: its rows top to bottom, seats as bars (an aisle splits them), the
+    screen at the bottom."""
+    width = max((c for _, lines in sections for _, cols in lines for c in cols), default=1) or 1
+    lines = []
+    for section, rows in sections:
+        if section and len(sections) > 1:
+            lines.append(f'<div class="bt-rows-sec">{esc(section)}</div>')
+        for row, cols in rows:
+            bars, start, prev = [], None, None
+            for c in sorted(cols) + [None]:
+                if start is not None and (c is None or c != prev + 1):
+                    bars.append(f'<i style="left:{(start - 1) / width * 100:.2f}%;width:{(prev - start + 1) / width * 100:.2f}%"></i>')
+                    start = None
+                if c is not None and start is None:
+                    start = c
+                prev = c
+            lines.append(f'<div class="bt-rows-line" data-row="{esc(row)}"><b>{esc(row)}</b>'
+                         f'<span class="bt-rows-seats">{"".join(bars)}</span></div>')
+    return f'<div class="bt-rows-map">{"".join(lines)}<div class="bt-rows-screenbar">Screen this way</div></div>'
+
+
+def rows_picker_html(cinema, cinema_id, screens, span=None):
+    """The form's row picker: one "from row / to row" for every screen, then the screens drawn
+    small, one at a time behind tabs (screens laid out the same share one). static/app.js lights
+    up the rows picked on each and keeps #bt-rows-value up to date."""
+    groups = {}
+    for s in screens:
+        readable = bool(s.get("sections")) and not s.get("error")
+        # Screens with the same rows pick the same way, so they share a tab (the first one's map)
+        key = (json.dumps([[name, [row for row, _ in lines]] for name, lines in s["sections"]]) if readable
+               else "error:" + s["screen"])
+        g = groups.setdefault(key, {"screens": [], "formats": [], "sections": s.get("sections"),
+                                    "error": None if readable else s.get("error") or "no seats"})
+        g["screens"].append(s["screen"])
+        g["formats"] += [f for f in s.get("formats") or [] if f not in g["formats"]]
+    labels = sorted({row for s in screens if not s.get("error") for _, lines in s.get("sections") or []
+                     for row, _ in lines}, key=row_key)
+    first, last = (list(span) + ["", ""])[:2] if span else ("", "")
+
+    def options(chosen):
+        return '<option value="">–</option>' + "".join(
+            f'<option value="{esc(r)}"{" selected" if r == chosen else ""}>{esc(r)}</option>' for r in labels)
+    tabs, cards = [], []
+    for i, g in enumerate(groups.values()):
+        name, kinds = screens_name(g["screens"]), " · ".join(g["formats"])
+        on, off = i == 0, bool(g["error"])
+        tabs.append(f'<button type="button" class="bt-rows-tab{" is-on" if on else ""}{" is-off" if off else ""}" '
+                    f'role="tab" aria-selected="{"true" if on else "false"}" data-bt-rows-tab="{i}">'
+                    f'{esc(name)}<small>{esc(kinds)}</small></button>')
+        body = (hint("Couldn&#39;t read this screen: " + esc(g["error"])) if off
+                else '<p class="bt-rows-here"></p>' + rows_map_html(g["sections"]))
+        cards.append(f'<div class="bt-rows-screen{" is-off" if off else ""}" role="tabpanel" data-bt-rows-card="{i}" '
+                     f'data-screens="{esc(json.dumps(g["screens"]))}"{"" if on else " hidden"}>'
+                     f'<div class="bt-rows-head"><b>{esc(name)}</b><span>{esc(kinds)}</span></div>{body}</div>')
+    many = len(groups) > 1
+    where = "every screen here" if many else screens_name([s["screen"] for s in screens]) if screens else "this screen"
+    tip = "; tap a screen to see where they are" if many else ""
+    return (f'<div class="bt-rows" data-cinema="{esc(cinema_id)}">'
+            f'<p class="bt-hint">{esc(cinema)}: pick the rows you&#39;d sit in. They count on {esc(where)}{tip}.</p>'
+            f'<div class="bt-rows-pick"><label>From row <select data-bt-rows-from aria-label="From row">{options(first)}'
+            f'</select></label><label>to <select data-bt-rows-to aria-label="To row">{options(last)}</select></label></div>'
+            + (f'<div class="bt-rows-tabs" role="tablist">{"".join(tabs)}</div>' if many else "")
+            + "".join(cards) + "</div>")
 
 
 def sent_html(t, phase, tone, sent):
@@ -718,6 +797,13 @@ def full_watcher_card(task_id, t, session):
     slots = slots_label(t.get("time_slots"))
     if slots:
         tags.append(f'<span class="bt-tag">{icon("clock")}{esc(slots)}</span>')
+    far = release.gap(t) if status in ("Active", "Paused") else None
+    if far:
+        tags.append(f'<span class="bt-tag warn" title="{esc((release.warning(t) or ("", ""))[1])}">'
+                    f'{icon("calendar")}{"Releases" if far[2] == "before" else "Released"} {esc(release.day_text(far[0]))}</span>')
+    if t.get("rows"):
+        tags.append(f'<span class="bt-tag" title="Seats released alerts only count seats in these rows">'
+                    f'{icon("seat")}{esc("R" + rows_summary(t["rows"], t.get("rows_span"))[1:])}</span>')
     if status != "Expired" and date_is_past(task_dates(t)[-1]):
         tags.append('<span class="bt-tag warn">Date has passed</span>')
 
@@ -932,8 +1018,10 @@ def watchers_html(session):
     elif engine.health()["blocked_for"]:
         banner = callout("warn", "District asked us to slow down",
                          "Checks resume in a few minutes. Your watchers are safe and will pick up where they left off.")
+    topic_filter = ""
     if session.get("admin"):
         body = people_html(items, session)
+        topic_filter = topic_filter_html(items)
     else:
         cards = "".join(watcher_card(tid, t, session)
                         for tid, t in sorted(items, key=lambda i: i[1].get("created_ts", 0), reverse=True))
@@ -944,6 +1032,7 @@ def watchers_html(session):
 <div class="bt-watchers">
   <div class="bt-toolbar">
     <div class="bt-chips" role="group" aria-label="Filter watchers">{chips}</div>
+    {topic_filter}
     <div class="bt-toolbar-actions">
       {DEVICE_LINK}
       <button type="button" class="bt-btn primary" data-bt-goto="new">{icon("plus")}<span>New watcher</span></button>
@@ -953,6 +1042,17 @@ def watchers_html(session):
   {body}
   {empties}
 </div>"""
+
+
+def topic_filter_html(items):
+    """The admin's 'Filter by ntfy topic' box: it shows only watchers whose topic has what's typed
+    (static/app.js), and suggests every topic in use, most used first."""
+    topics = Counter((t.get("ntfy_topic") or "").strip().lower() for _, t in items if (t.get("ntfy_topic") or "").strip())
+    options = "".join(f'<option value="{esc(topic)}">{plural(n, "watcher")}</option>' for topic, n in topics.most_common())
+    return (f'<label class="bt-topic-filter" title="Show only watchers whose ntfy topic has this">{icon("search")}'
+            f'<input type="search" list="bt-topics" placeholder="Filter by ntfy topic" autocomplete="off" '
+            f'spellcheck="false" data-bt-topic-filter aria-label="Filter by ntfy topic"></label>'
+            f'<datalist id="bt-topics">{options}</datalist>')
 
 
 # --- The admin's view: everyone's watchers, one compact group per person --------
@@ -983,8 +1083,9 @@ def watcher_row(task_id, t, session):
     sent = to_int(t.get("alert_count")) or 0
     # Paused until ntfy is set up: open, so its note and one-tap Resume are right there.
     opened = " open" if status == "Paused" and t.get("paused_for") == "ntfy_token" else ""
+    topic = esc((t.get("ntfy_topic") or "").strip().lower())  # for the admin's topic filter (app.js)
     return f"""
-<details class="bt-wrow" data-group="{group}"{opened}>
+<details class="bt-wrow" data-group="{group}" data-topic="{topic}"{opened}>
   <summary>
     {poster_html(t.get("movie_filter"), "bt-wrow-poster")}
     <span class="bt-badge s-{tone}">{label}</span>
@@ -1120,6 +1221,9 @@ def engine_note_html(session):
             ("Checks", f"{state['check_count']} since the last restart")]
     rows += your_ntfy_rows(session) + catchup.ntfy_status_rows()  # yours, BookTick's, and the last note
     grid = "".join(f"<div><dt>{k}</dt><dd>{esc(v)}</dd></div>" for k, v in rows)
+    on = state.get("seatmaps")
+    grid += (f'<div><dt>Seat maps after alerts</dt><dd>{"On" if on else "Off"} · <button type="button" class="bt-link" '
+             f'data-bt-action="seatmaps" data-bt-id="all">Turn {"off" if on else "on"}</button></dd></div>')
     return note + f'<dl class="bt-health">{grid}</dl>'
 
 

@@ -230,7 +230,7 @@
       try { m = JSON.parse(json || "{}") || {}; } catch (e) { m = {}; }
       if (m.names && BT.cinemas && BT.cinemas.names) BT.cinemas.names(m.names);
       if (typeof m.id === "string") BT.edit.active = !!m.id;
-      const reread = () => ["movies", "cinemas", "formats"].forEach((k) => { if (BT[k] && BT[k].reread) BT[k].reread(); });
+      const reread = () => ["movies", "cinemas", "formats", "rows"].forEach((k) => { if (BT[k] && BT[k].reread) BT[k].reread(); });
       reread();
       if (BT.edit.busy) setTimeout(() => { reread(); BT.edit.busy = false; }, 600);
       if (m.go) {
@@ -1222,4 +1222,170 @@ document.addEventListener("focusin", (e) => {
       }
     });
   });
+})();
+
+// The admin's "Filter by ntfy topic" box (views.topic_filter_html): only watchers whose topic has
+// what's typed, and only the people who have one. A style rule does it, outside the watchers list,
+// so it holds while the list refreshes every few seconds.
+(() => {
+  const apply = (text) => {
+    let style = document.getElementById("bt-topic-style");
+    if (!style) {
+      style = document.createElement("style");
+      style.id = "bt-topic-style";
+      document.head.appendChild(style);
+    }
+    const value = String(text || "").trim().toLowerCase().replace(/["\\]/g, "\\$&");
+    style.textContent = value ? (
+      `.bt-wrow:not([data-topic*="${value}"]) { display: none !important; }` +
+      `.bt-person:not(:has(.bt-wrow[data-topic*="${value}"])) { display: none !important; }`
+    ) : "";
+  };
+  document.addEventListener("input", (e) => {
+    const box = e.target instanceof Element && e.target.closest("[data-bt-topic-filter]");
+    if (box) apply(box.value);
+  });
+})();
+
+// ---------------------------------------------------------------------------
+// Seat rows (rows.py). "Show rows" draws the cinema's screens (#bt-rows-preview): one
+// "from row / to row" for all of them, and the screens one at a time behind tabs. The picks
+// go into #bt-rows-value as {"cinema": id, "span": ["J", "P"], "screens": {"SCREEN 3":
+// ["J", "K", …]}} (each screen's own rows in that span; "" for any seats), and #bt-rows-now
+// says what's picked, with Clear rows.
+// ---------------------------------------------------------------------------
+(() => {
+  const BT = window.BookTick;
+  if (!BT || BT.rows) return;
+  const field = () => document.querySelector("#bt-rows-value input, #bt-rows-value textarea");
+  const preview = () => document.querySelector("#bt-rows-preview .bt-rows");
+  const esc = (t) => String(t == null ? "" : t).replace(/[&<>"']/g, (c) => (
+    { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+  const title = (s) => String(s).toLowerCase().replace(/\b\w/g, (c) => c.toUpperCase());
+  const span = (r) => (r.length === 1 ? r[0] : r[0] + "–" + r[r.length - 1]);
+  const read = (v) => {
+    try {
+      const d = JSON.parse(v || "");
+      return d && typeof d === "object" && d.screens && typeof d.screens === "object" ? d : null;
+    } catch (e) { return null; }
+  };
+  const pickers = (root) => [root.querySelector("[data-bt-rows-from]"), root.querySelector("[data-bt-rows-to]")];
+  const order = (root) => [...root.querySelectorAll("[data-bt-rows-from] option")].map((o) => o.value).filter(Boolean);
+  const chosen = (root) => {  // [from, to] in order, or null
+    const [f, t] = pickers(root).map((s) => (s ? s.value : ""));
+    const all = order(root);
+    let a = all.indexOf(f || t), b = all.indexOf(t || f);
+    if (a < 0 || b < 0) return null;
+    if (a > b) [a, b] = [b, a];
+    return all.slice(a, b + 1);
+  };
+  const cards = (root) => [...root.querySelectorAll("[data-bt-rows-card]")];
+  const screensOf = (card) => { try { return JSON.parse(card.getAttribute("data-screens") || "[]"); } catch (e) { return []; } };
+  const rowsOn = (card, want) => [...new Set([...card.querySelectorAll("[data-row]")].map((r) => r.getAttribute("data-row")))]
+    .filter((r) => want && want.includes(r));
+  // Light up the picked rows on every screen, and say on each which of them it has.
+  const paint = (root) => {
+    const want = chosen(root);
+    cards(root).forEach((card) => {
+      const picks = rowsOn(card, want);
+      card.querySelectorAll("[data-row]").forEach((r) => r.classList.toggle("is-on", picks.includes(r.getAttribute("data-row"))));
+      const here = card.querySelector(".bt-rows-here");
+      if (here) {
+        here.textContent = !want ? "" : picks.length ? "Your rows on this screen: " + span(picks)
+          : "None of your rows are on this screen.";
+        here.classList.toggle("is-none", !!want && !picks.length);
+      }
+      const tab = root.querySelector('[data-bt-rows-tab="' + card.getAttribute("data-bt-rows-card") + '"]');
+      if (tab) tab.classList.toggle("has-rows", picks.length > 0);
+    });
+  };
+  const summary = (data) => {
+    const box = document.getElementById("bt-rows-now");
+    if (!box) return false;
+    const screens = data ? Object.keys(data.screens).filter((s) => Array.isArray(data.screens[s]) && data.screens[s].length) : [];
+    let text = "No rows picked: seats anywhere count.";
+    if (screens.length) {
+      const all = [...new Set(screens.flatMap((s) => data.screens[s]))];
+      const rows = Array.isArray(data.span) && data.span.length === 2 ? data.span : [all[0], all[all.length - 1]];
+      text = "Picked: " + (rows[0] === rows[1] ? "row <b>" + esc(rows[0]) : "rows <b>" + esc(rows[0] + "–" + rows[1])) +
+        "</b> on " + (screens.length === 1 ? esc(title(screens[0])) : screens.length + " screens");
+    }
+    box.innerHTML = "<span>" + (screens.length ? text : esc(text)) + "</span>" +
+      (screens.length ? '<button type="button" class="bt-link" data-bt-rows-clear>Clear rows</button>' : "");
+    box.classList.toggle("is-set", screens.length > 0);
+    return true;
+  };
+  const write = (data) => {
+    const el = field();
+    if (!el) return;
+    el.value = data ? JSON.stringify(data) : "";
+    el.dispatchEvent(new Event("input", { bubbles: true }));  // tells Gradio the value changed
+    summary(data);
+  };
+  const save = () => {
+    const root = preview();
+    if (!root) return;
+    paint(root);
+    const want = chosen(root);
+    const screens = {};
+    cards(root).forEach((card) => {
+      const picks = rowsOn(card, want);
+      if (picks.length) screensOf(card).forEach((s) => { screens[s] = picks; });
+    });
+    write(want && Object.keys(screens).length
+      ? { cinema: root.getAttribute("data-cinema") || "", span: [want[0], want[want.length - 1]], screens } : null);
+  };
+  // The pickers and highlights follow the value (a new preview, a watcher being edited, Clear)
+  const sync = (v) => {
+    const data = read(v);
+    summary(data);
+    const root = preview();
+    if (!root) return;
+    let rows = ["", ""];
+    if (data && data.cinema === root.getAttribute("data-cinema")) {
+      if (Array.isArray(data.span) && data.span.length === 2) rows = data.span;
+      else {  // saved before the one span: the first and last of its rows, in the list's order
+        const all = order(root);
+        const had = all.filter((r) => Object.values(data.screens).some((p) => Array.isArray(p) && p.includes(r)));
+        if (had.length) rows = [had[0], had[had.length - 1]];
+      }
+    }
+    pickers(root).forEach((s, i) => { if (s) s.value = rows[i] || ""; });
+    paint(root);
+  };
+  const show = (root, i) => {
+    cards(root).forEach((c) => { c.hidden = c.getAttribute("data-bt-rows-card") !== i; });
+    root.querySelectorAll("[data-bt-rows-tab]").forEach((t) => {
+      const on = t.getAttribute("data-bt-rows-tab") === i;
+      t.classList.toggle("is-on", on);
+      t.setAttribute("aria-selected", on ? "true" : "false");
+    });
+  };
+  document.addEventListener("change", (e) => {
+    const t = e.target instanceof Element ? e.target : null;
+    if (!t || !t.matches("#bt-rows-preview select")) return;
+    const root = preview();
+    if (!root) return;
+    const [from, to] = pickers(root);
+    const other = t === from ? to : from;
+    if (other && t.value && !other.value) other.value = t.value;  // one end picked: the other starts there too
+    if (other && !t.value) other.value = "";  // "–" on either end: no rows
+    save();
+  });
+  document.addEventListener("click", (e) => {
+    const el = e.target instanceof Element ? e.target : null;
+    const tab = el && el.closest("#bt-rows-preview [data-bt-rows-tab]");
+    if (tab) {
+      e.preventDefault();
+      show(preview(), tab.getAttribute("data-bt-rows-tab"));
+      return;
+    }
+    if (!el || !el.closest("[data-bt-rows-clear]")) return;
+    e.preventDefault();
+    write(null);
+    sync("");
+  });
+  BT.rows = { reread: (v) => { sync(typeof v === "string" ? v : (field() || {}).value); return []; } };
+  const boot = setInterval(() => { if (summary(read((field() || {}).value))) clearInterval(boot); }, 500);
+  setTimeout(() => clearInterval(boot), 30000);
 })();

@@ -12,7 +12,7 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 from datetime import timedelta
 
-from . import catchup, district, duplicates, onsale, outbox, seatmap, tracker
+from . import catchup, district, duplicates, onsale, outbox, release, rows, seatmap, tracker
 from .actions import new_token
 from .alerts import alert_links, describe_results, rate_limited, send_seatmap, send_task_notification
 from .config import (ALERT_LOG_KEEP, CINEMA_FLAP_GAP, CITY_LIST_MAX_AGE, CITY_SPREAD_GAP, DATES_TRUSTED_FOR, DAY_END_MARGIN,
@@ -192,9 +192,9 @@ def check_task(task, page, date, place, shows, send=True):
         # seats at the last check counts as open once a seat page there opens (held until then).
         held = None
         if open_now and not any(n > 0 for n in (pages.get(page) or {}).values()):
-            verdict, _ = onsale.verdict(open_now, date, page, check_again)
+            verdict, why = onsale.verdict(open_now, date, page, check_again)
             if verdict != "yes":
-                held = (verdict, len(open_now))
+                held = (verdict, len(open_now), why)
                 matched = [s for s in matched if not seats_open(s)]
                 open_now = alert_shows = []
         pages[page] = seat_counts(matched)
@@ -225,6 +225,8 @@ def check_task(task, page, date, place, shows, send=True):
         if held:
             result = (f"🔎 {day}{plural(held[1], 'show')} listed, checking District is taking bookings"
                       if held[0] == "asking" else
+                      f"🔎 {day}{plural(held[1], 'show')} listed, but its seat page didn't load, so no alert yet"
+                      if held[2] == onsale.DIDNT_LOAD else
                       f"⏳ {day}{plural(held[1], 'show')} listed, but District isn't taking bookings yet")
         set_result(task, page, result, where, main=entry is None or not city)
 
@@ -303,6 +305,15 @@ def check_task(task, page, date, place, shows, send=True):
                 elif seats_came_back(base[s["url"]], s, need):
                     freed.append(dict(s, was=base[s["url"]]))
         quiet = task.get("reminders_left", 0) <= 0  # these wait until the reminders are done
+        # Rows picked (rows.py): "seats released" comes from those rows, not the counts. A show on a
+        # picked screen whose count went up gets its seats read in the background and compared.
+        row_checks = []
+        if task.get("rows") and not city_page:
+            if (base is not None and phase == "open" and not settling and need > 0 and quiet
+                    and now - task.get("last_more_ts", 0) >= SEATS_BACK_GAP):
+                row_checks = [s for s in open_now if rows.picked(task, s) and base.get(s["url"]) is not None
+                              and s["avail"] is not None and s["avail"] > base[s["url"]]]
+            freed = []
 
         if is_open and phase != "open" and open_now:
             event = "reopened" if phase == "closed" else "opened"
@@ -371,6 +382,8 @@ def check_task(task, page, date, place, shows, send=True):
                 and now - task.get("last_alert_ts", 0) >= state["interval_sec"] * 0.8):
             event = "reminder"  # at most one per round, even when several pages are open
             task["reminders_left"] -= 1
+        if task.get("rows") and not city_page and need > 0 and task.get("phase") == "open":
+            ask_rows(task, open_now, row_checks, where, date, entry)
         if entry is None and city and told != task.get("told_cinemas"):
             task["told_cinemas"] = told
             if event is None:
@@ -412,9 +425,50 @@ def check_task(task, page, date, place, shows, send=True):
     return None
 
 
-def deliver(snapshot, event, record, alert_shows, place_name, max_alerts, reason, date, cinema_url):
+def ask_rows(task, open_now, row_checks, where, date, entry):
+    """A watcher with rows picked (rows.py): read the seats of shows on those screens. A show not
+    read yet is read quietly, to know what's free already; one whose count went up is compared
+    with the last read. The reads run on the seat reader, never in the check itself."""
+    tid = task.get("id")
+    checking = {s["url"] for s in row_checks}
+    for s in open_now:
+        picks = rows.picked(task, s)
+        if not picks:
+            continue
+        if s["url"] in checking:
+            alert = functools.partial(rows_alert, tid, s, where, date, (entry or {}).get("url"))
+            outbox.send(tid, functools.partial(rows.check, tid, s, picks, seats_min(task), alert))
+        elif rows.needs_baseline(tid, s["url"]):
+            outbox.send(tid, functools.partial(rows.baseline, tid, s, picks))
+
+
+def rows_alert(task_id, show, where, date, cinema_url, text):
+    """Seats free next to each other in the rows a watcher picked (rows.check found them): record
+    the alert, and send it like the others."""
+    now = time.time()
+    with tasks_lock:
+        task = state["tasks"].get(task_id)
+        if task is None or task.get("status") != "Active":
+            return
+        max_alerts = max(1, min(MAX_ALERTS, to_int(task.get("max_alerts")) or MAX_ALERTS))
+        links = alert_links(show)
+        record = {"ts": now, "kind": "rows_back", "place": where, "shows": 1, "cinemas": 1,
+                  "link": links[0][1] if links else None, "reason": None}
+        task["alert_log"] = (task.get("alert_log") or [])[-(ALERT_LOG_KEEP - 1):] + [record]
+        task["alert_count"] = int(task.get("alert_count", 0)) + 1
+        task["last_alert_ts"] = task["last_more_ts"] = now
+        if not task.get("action_token"):
+            task["action_token"] = new_token()
+        save_tasks()
+        snapshot = dict(task)
+    outbox.send(task_id, functools.partial(deliver, snapshot, "rows_back", record, [show], where, max_alerts, None,
+                                           date, cinema_url, note=text))
+
+
+def deliver(snapshot, event, record, alert_shows, place_name, max_alerts, reason, date, cinema_url, note=None):
     """Send an alert check_task decided on: log it, send it to each of the watcher's channels,
-    note how that went, and ask for seat maps when bookings have just opened."""
+    note how that went, and ask for seat maps when bookings have just opened (or seats came free
+    in the rows it picked: `note` names them)."""
     if event == "catchup":  # to ntfy only: its other channels had the alert ntfy turned away
         snapshot = dict(snapshot, telegram_token="", telegram_chat_id="", discord_webhook="")
     owners = owners_of(snapshot)
@@ -435,15 +489,16 @@ def deliver(snapshot, event, record, alert_shows, place_name, max_alerts, reason
         "cinema_closed": f"⏸️ [{name}] {place_name} {'sold out' if reason == 'sold_out' else 'took its shows off sale'}; "
                          "its other cinemas are still open. Alerting…",
         "cinema_reopened": f"🔁 [{name}] {place_name} has seats again: {shows_text}. Alerting…",
+        "rows_back": f"🎟️ [{name}] seats free in your rows at {place_name}: {note}. Alerting…",
     }[event], owners)
     results = send_task_notification(snapshot, alert_shows, place_name, kind=event, count=count,
                                      max_alerts=max_alerts, reason=reason, date=date,
-                                     cinema_url=cinema_url if event != "closed" else None)
+                                     cinema_url=cinema_url if event != "closed" else None, note=note)
     add_log(f"   [{name}] {describe_results(results)}", owners)
     with tasks_lock:
         record["ok"] = all(ok for _, ok, _ in results) if results else None  # None: no channels to send to
         note_ntfy(snapshot, results)
-    if event in ("opened", "reopened", "also_open"):
+    if state.get("seatmaps") and event in ("opened", "reopened", "also_open", "rows_back"):
         request_seatmap(snapshot, alert_shows, place_name)
 
 
@@ -763,6 +818,8 @@ def housekeeping(today):
         if catchup.pause_unreachable(state["tasks"]):  # ntfy alone, no key: paused until they add one
             changed = True
         catchup.tell_paused(state["tasks"])
+        release.tell_far(state["tasks"])  # watchers far from their movie's release: told once
+        rows.keep_only({tid for tid, t in state["tasks"].items() if t.get("status") == "Active" and t.get("rows")})
         if changed:
             save_tasks()
     for tid in reports:  # sending takes a few seconds, so not on the scheduler's thread

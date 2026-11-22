@@ -561,6 +561,21 @@ def poster_for(name):
     return None
 
 
+def release_of(name):
+    """A movie's release date ("2026-12-18") from the lists already loaded (coming soon and the
+    cities), by its exact name, or None. No network."""
+    key = str(name or "").strip().lower()
+    if not key:
+        return None
+    with _cache_lock:
+        lists = [hit["value"] for k, hit in _cache.items() if k.startswith("city:") or k == "upcoming"]
+    for value in lists:
+        for m in (value.get("movies") if isinstance(value, dict) else value) or []:
+            if isinstance(m, dict) and str(m.get("name", "")).strip().lower() == key and m.get("released"):
+                return m["released"]
+    return None
+
+
 def short_cinema_name(name):
     """How BookTick shows a cinema: District's name without the city it ends with ('PVR Grand Mall,
     Velachery, Chennai' -> 'PVR Grand Mall, Velachery'). Only a city District lists is cut, so

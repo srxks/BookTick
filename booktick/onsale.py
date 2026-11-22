@@ -5,8 +5,11 @@ says "This showtime isn't available right now". So before a page counts as open 
 first time, BookTick opens one listed show's seat page (as a guest, like a seat map) and
 holds the alert until it loads. What it learns is kept per cinema and day.
 
-It never holds back a show that is on sale: when it can't tell (no browser on the server,
-the page didn't load, District turned BookTick away), the shows count as open.
+When the seat page doesn't load (or District turns BookTick away), the alert waits and the same
+show is tried once more a minute later (RETRY_AFTER). If that fails too, no alert: the cinema's
+day counts as not taking bookings, and is asked about again when its seat counts move, or after
+NO_FOR. Only with no way to ask at all (no browser on the server, no seat page) do its shows
+count as open.
 """
 import threading
 import time
@@ -17,7 +20,9 @@ from .core import add_log, shorten
 YES_FOR = 1800      # a cinema's day that took bookings isn't asked about again for this long
 NO_FOR = 180        # one that didn't is asked again after this, or as soon as its seat counts move
 UNKNOWN_FOR = 600   # couldn't tell: counts as on sale, and isn't asked about again for this long
-ASKING_FOR = 90     # an answer that never came is given up on after this
+ASKING_FOR = 150    # an answer that never came is given up on after this (a retry included)
+RETRY_AFTER = 60    # a seat page that didn't load is tried once more after this
+DIDNT_LOAD = "its seat page didn't load twice"  # why no alert, when that try failed too
 ASK_AT_ONCE = 2     # cinemas on one page (a city's listings) asked about at the same time
 
 _lock = threading.Lock()
@@ -86,27 +91,56 @@ def verdict(shows, date, page, check_again):
             ask.append(c)
         refused = [_known[(c, date)]["why"] for c, s in states.items() if s == "no"]
     for c in ask:
-        name = by_cinema[c][0].get("cinema") or "a cinema"
-        if not seatmap.check_on_sale(links[c], lambda v, why, c=c, name=name: answered(
-                (c, date), v, why, seat_counts(by_cinema[c]), name, check_again)):
-            answered((c, date), "unknown", "the seat page queue is full", None, name, None)
+        show = next(s for s in by_cinema[c] if s.get("url") == links[c])
+        ask_seat_page((c, date), show, seat_counts(by_cinema[c]), check_again)
     if asking or ask:
         return "asking", ""
     return "no", next((w for w in refused if w), "")
 
 
-def answered(key, state, why, seats, name, check_again):
+def show_label(show):
+    """'Dune: Part Three · Sun 22 Nov, 6:35 PM' for the log."""
+    when = show["start"].strftime("%a %d %b, %I:%M %p").replace(" 0", " ") if show.get("start") else ""
+    return " · ".join(x for x in (shorten(show.get("title") or "", 50), when) if x)
+
+
+def ask_seat_page(key, show, seats, check_again, retry=False):
+    """Open the show's seat page in the background; answered() takes it from there."""
+    def done(state, why):
+        answered(key, state, why, seats, show, check_again, retry)
+    if not seatmap.check_on_sale(show["url"], done):
+        done("unknown", "the seat page queue is full")
+
+
+def answered(key, state, why, seats, show, check_again, retry=False):
+    name = district.short_cinema_name(show.get("cinema") or "a cinema")
+    what = show_label(show)
+    if state == "unknown" and not retry:  # once more in a minute, the same show; the alert waits
+        with _lock:
+            entry = _known.get(key)
+            if entry is not None:
+                entry["ts"] = time.time()
+        add_log(f"🔎 Couldn't open a seat page at {name} ({shorten(why, 100)}) for {what}. Trying once more in a "
+                "minute before alerting.", owners=())
+        timer = threading.Timer(RETRY_AFTER, ask_seat_page, args=(key, show, seats, check_again, True))
+        timer.daemon = True
+        timer.start()
+        return
+    if state == "unknown":  # twice: no alert on a guess
+        state, why = "no", DIDNT_LOAD
     with _lock:
         pages = (_known.get(key) or {}).get("pages") or set()
         _known[key] = {"state": state, "ts": time.time(), "why": why, "seats": seats, "pages": set()}
         for k in [k for k, e in _known.items() if time.time() - e["ts"] > 2 * YES_FOR]:
             del _known[k]
-    if state == "no":
-        add_log(f"⏳ {district.short_cinema_name(name)}, {key[1]}: listed with seats, but District isn't taking "
-                f"bookings yet ({why}). Asking again when its seats move.", owners=())
-    elif state == "unknown":
-        add_log(f"🔎 Couldn't open a seat page at {district.short_cinema_name(name)} ({shorten(why, 100)}), "
-                "so its shows count as open.", owners=())
+    if state == "no" and why == DIDNT_LOAD:
+        add_log(f"🔎 Still couldn't open a seat page at {name} for {what}, so no alert yet. Asking again when its "
+                "seats move, or in a few minutes.", owners=())
+    elif state == "no":
+        add_log(f"⏳ {name}, {key[1]}: listed with seats, but District isn't taking bookings yet ({why}; "
+                f"{what}). Asking again when its seats move.", owners=())
+    elif retry:
+        add_log(f"✅ {name}: the seat page for {what} opened on the second try. Taking bookings.", owners=())
     if check_again and pages:
         check_again(pages)
 

@@ -14,6 +14,7 @@ from datetime import timedelta
 import gradio as gr
 
 from . import access, district, duplicates, engine, tracker, traffic
+from . import release, rows as seat_rows
 from .actions import new_token
 from .names import name_for
 from .alerts import describe_results, ntfy_account, ntfy_alone, sample_shows, send_task_notification
@@ -21,14 +22,15 @@ from .config import (DEFAULT_CITY, DEFAULT_URL, MAX_ALERTS, MAX_CINEMA_DAYS, MAX
                      MAX_RANGE_DAYS,
                      MAX_TRACKED_SHOWS, MIN_INTERVAL,
                      PREVIEW_CACHE, SEATS_MIN_DEFAULT, SEATS_MIN_MAX, TIME_SLOTS, TRACK_DAYS_AHEAD)
-from .core import (add_log, date_label, dates_label, format_label, formats_label, json_list, log_lock, movie_list,
+from .core import (add_log, date_label, dates_label, format_label, format_matches, formats_label, json_list, log_lock,
+                   movie_list,
                    movie_text, now_ist,
                    parse_dates, plural, seats_min, seats_min_label, shorten, state, task_cinemas, task_dates,
                    task_formats, to_date, to_int, task_dates_label, tasks_lock, today_ist, wake_engine)
 from .storage import save_tasks
 from .views import (admin_status_html, callout, city_formats, engine_note_html, esc, hint, icon,
-                    logs_html, movie_catalog, show_groups, status_html, trackers_html, traffic_html, watcher_title,
-                    watchers_html)
+                    logs_html, movie_catalog, rows_picker_html, show_groups, status_html, trackers_html, traffic_html,
+                    watcher_title, watchers_html)
 
 SLOT_CHOICES = [(label, key) for key, label, _, _ in TIME_SLOTS]
 CITY_PREFIX = "city:"
@@ -422,8 +424,54 @@ def test_user_notification(session, user_name, cinema_value, cin_url, ntfy_top, 
     return callout("warn", "Some alerts didn't go through", esc(details))
 
 
+def load_rows(cinema_value, cin_url, formats, date_val, rows_val):
+    """The form's Show rows button: each screen at the one cinema picked (only those showing the
+    formats picked, so an IMAX watcher sees the IMAX screen), drawn small with its rows to pick from.
+    Their seats are read from one show on sale on each screen (rows.py): a few seconds per screen."""
+    try:
+        city, links, why = watch_targets(cinema_value, cin_url)
+    except ValueError as e:
+        return callout("err", "Which city?", esc(str(e)))
+    if why:
+        return callout("err", "Which cinema?", esc(why))
+    if city or len(links) != 1:
+        return callout("info", "Rows work with one cinema",
+                       "Every cinema's screens are laid out differently, so pick just the one cinema you want rows at, "
+                       "then tap <b>Show rows</b> again.")
+    link = links[0]
+    cinema_id = district.cinema_id_from_url(link)
+    dates = parse_dates(date_val)
+    today = today_ist()
+    days = [d for d in dict.fromkeys([dates[0] if dates else today, today, str(to_date(today) + timedelta(days=1))])
+            if d >= today]
+    shows, place = [], cinema_name(link)
+    for day in days:  # the watcher's day may not be on sale yet: any day's shows show the screens
+        try:
+            place, found = page_shows("cinema", district.query_url(link, day))
+        except Exception:
+            continue
+        shows += [s for s in found if "/seat-layout/" in s.get("url", "")]
+        if shows:
+            break
+    fmts = picked_formats(formats)
+    every = seat_rows.screens(shows, lambda s: True)
+    found = seat_rows.screens(shows, lambda s: not fmts or any(format_matches(f, x) for f in fmts for x in s["shows"]))
+    name = district.short_cinema_name(place)
+    if not every:
+        return callout("info", f"Nothing on sale at {esc(name)} right now",
+                       "Its screens are read from a show that's on sale, and there isn't one today or tomorrow. "
+                       "Try again once it lists shows, or leave rows empty: then any seats count.")
+    if not found:
+        return callout("info", f"No {esc(', '.join(fmts))} screen at {esc(name)} right now",
+                       f"Its screens today: {esc(', '.join(s['screen'].title() for s in every))}. Pick another format, "
+                       "or leave rows empty.")
+    picked, picked_at, span = seat_rows.form_value(rows_val)
+    return rows_picker_html(name, cinema_id, seat_rows.screens_preview(cinema_id, found),
+                            span if picked and picked_at == cinema_id else None)
+
+
 def read_watcher_form(session, cinema_value, cin_url, movie_names, formats, slots, date_val, max_alerts_val,
-                      seats_min_val, ntfy_top, tg_tok, tg_chat, disc_url, ntfy_tok=""):
+                      seats_min_val, ntfy_top, tg_tok, tg_chat, disc_url, ntfy_tok="", rows_val=""):
     """The watcher form, checked: (settings, [movies], None), or (None, None, (title, body)) when
     something needs fixing. The settings are everything but the movie and the name."""
     movies = movie_list(movie_names)
@@ -453,6 +501,17 @@ def read_watcher_form(session, cinema_value, cin_url, movie_names, formats, slot
     problem = ntfy_token_problem(channels)
     if problem:
         return None, None, ("ntfy isn't set up", problem)
+    picked, picked_at, span = seat_rows.form_value(rows_val)
+    if picked:
+        if city or len(links) != 1:
+            return None, None, ("Rows work with one cinema", "Rows are picked per screen at one cinema. Pick just that "
+                                                             "cinema, or tap <b>Clear rows</b>.")
+        if picked_at != district.cinema_id_from_url(links[0]):
+            return None, None, ("Pick the rows again", "Those rows are from another cinema. Tap <b>Show rows</b> to pick "
+                                                       "rows at this one, or <b>Clear rows</b>.")
+        if seats_min_choice(seats_min_val) == 0:
+            return None, None, ("Seats released alerts are off", "Rows pick which seats count for seats released "
+                                "alerts, and those are set to 0. Set them to the seats you need, or tap <b>Clear rows</b>.")
     settings = dict(
         channels,
         scope="city" if city else "cinema",
@@ -464,6 +523,9 @@ def read_watcher_form(session, cinema_value, cin_url, movie_names, formats, slot
         time_slots=[s for s in (slots or []) if s in dict(SLOT_CHOICES).values()],
         max_alerts=max(1, min(MAX_ALERTS, to_int(max_alerts_val) or MAX_ALERTS)),
         seats_min=seats_min_choice(seats_min_val),
+        rows=picked,
+        rows_cinema=picked_at if picked else "",
+        rows_span=span if picked and span else [],
     )
     return settings, movies, None
 
@@ -490,7 +552,7 @@ def already_watching(twins):
 
 
 def add_new_watcher(session, user_name, cinema_value, cin_url, movie_names, formats, slots, date_val, max_alerts_val,
-                    seats_min_val, ntfy_top, tg_tok, tg_chat, disc_url, request: gr.Request, ntfy_tok=""):
+                    seats_min_val, ntfy_top, tg_tok, tg_chat, disc_url, request: gr.Request, ntfy_tok="", rows_val=""):
     """One watcher per movie picked, each following the same cinemas, formats and dates."""
     session = session or {}
     fail = lambda title, body: (callout("err", title, body), keep(), keep())  # noqa: E731
@@ -498,7 +560,7 @@ def add_new_watcher(session, user_name, cinema_value, cin_url, movie_names, form
         return fail("Reload the page", "BookTick couldn't tell which watchers are yours. Reload and try again.")
     settings, movies, error = read_watcher_form(session, cinema_value, cin_url, movie_names, formats, slots, date_val,
                                                 max_alerts_val, seats_min_val, ntfy_top, tg_tok, tg_chat, disc_url,
-                                                ntfy_tok)
+                                                ntfy_tok, rows_val)
     if error:
         return fail(*error)
     network = access.network_id(request)
@@ -565,6 +627,9 @@ def add_new_watcher(session, user_name, cinema_value, cin_url, movie_names, form
         msg = callout("ok", f"{len(created)} watchers are live, one for each movie",
                       f"{titles}: each watches ({esc(how)}) at <b>{esc(where_text)}</b>, "
                       f"<b>{esc(task_dates_label(first))}</b>. Booking one stops only that one. {see}")
+    far = next((release.warning(t) for t in created if release.warning(t)), None)
+    if far:
+        msg += callout("warn", esc(far[0]), esc(far[1]))
     if twins:
         skipped = ", ".join(f"<b>{esc(t.get('movie_filter') or 'any movie')}</b>" for t in twins)
         msg += callout("info", "Already watching " + ("that one" if len(twins) == 1 else "some of those"),
@@ -586,7 +651,7 @@ FRESH_KEYS = ("page_seats", "told_cinemas", "told_quiet_until", "city_open", "se
               "last_new_ts", "last_more_ts", "settle_until")
 # The form's fields, in the order app.py lists them (FORM_FIELDS there): what's put aside, and what's filled in.
 FORM_KEYS = ("city", "cinema_value", "cin_url", "movie_value", "formats_value", "slots", "date", "max_alerts", "seats_min",
-             "name", "ntfy", "tg_token", "tg_chat", "discord", "ntfy_token")
+             "name", "ntfy", "tg_token", "tg_chat", "discord", "ntfy_token", "rows")
 FORM_OUTPUTS = len(FORM_KEYS) + 3  # filling it in also sends the city's cinemas, its movies and a note
 
 
@@ -624,6 +689,8 @@ def watcher_form_values(task, fallback_city):
         "ntfy": task.get("ntfy_topic") or "", "tg_token": SAVED if token else "",
         "tg_chat": task.get("telegram_chat_id") or "", "discord": f"{SAVED} …{hook[-4:]}" if hook else "",
         "ntfy_token": SAVED if task.get("ntfy_token") else "",
+        "rows": json.dumps({"cinema": task.get("rows_cinema"), "span": task.get("rows_span") or None,
+                            "screens": task["rows"]}) if task.get("rows") else "",
     }
 
 
@@ -676,7 +743,7 @@ def start_edit(task_id, session, *form):
 def leave_edit(session, current_city):
     """Back to adding watchers, with the form as it was before editing."""
     session.pop("editing", None)
-    before = session.pop("form_before_edit", None) or {"tg_token": "", "discord": "", "ntfy_token": ""}  # no stand-ins
+    before = session.pop("form_before_edit", None) or {"tg_token": "", "discord": "", "ntfy_token": "", "rows": ""}
     for key in ("tg_token", "discord", "ntfy_token"):
         if str(before.get(key) or "").startswith(SAVED):
             before[key] = ""
@@ -692,6 +759,7 @@ def cancel_edit(session, current_city):
 CHANGE_LABELS = duplicates.WATCHES + [  # what it looks for, then how it alerts
     ("alerts when bookings open", lambda t: to_int(t.get("max_alerts"))),
     ("seats released alerts", lambda t: seats_min(t)),
+    ("seat rows", lambda t: json.dumps(t.get("rows") or {}, sort_keys=True)),
     ("alert channels", lambda t: tuple(t.get(k) or "" for k in ("ntfy_topic", "telegram_token", "telegram_chat_id",
                                                                   "discord_webhook", "ntfy_token"))),
     ("name", lambda t: t.get("user_label") or ""),
@@ -700,7 +768,8 @@ WATCH_CHANGES = {what for what, _ in duplicates.WATCHES}
 
 
 def edit_watcher(task_id, session, user_name, cinema_value, cin_url, movie_names, formats, slots, date_val,
-                 max_alerts_val, seats_min_val, ntfy_top, tg_tok, tg_chat, disc_url, current_city, request, ntfy_tok=""):
+                 max_alerts_val, seats_min_val, ntfy_top, tg_tok, tg_chat, disc_url, current_city, request, ntfy_tok="",
+                 rows_val=""):
     """Save changes: (result, watchers, status, session, edit info, banner, Save button, Cancel button, *form)."""
     stay = (json.dumps({"id": task_id, "go": False}),) + (keep(),) * (3 + FORM_OUTPUTS)  # still editing
     fail = lambda title, body: (callout("err", title, body), keep(), keep(), session) + stay  # noqa: E731
@@ -712,7 +781,7 @@ def edit_watcher(task_id, session, user_name, cinema_value, cin_url, movie_names
     settings, movies, error = read_watcher_form(
         session, cinema_value, cin_url, movie_names, formats, slots, date_val, max_alerts_val, seats_min_val,
         ntfy_top, kept_secret(tg_tok, task, "telegram_token"), tg_chat, kept_secret(disc_url, task, "discord_webhook"),
-        kept_secret(ntfy_tok, task, "ntfy_token"))
+        kept_secret(ntfy_tok, task, "ntfy_token"), rows_val)
     if error:
         return fail(*error)
     if len(movies) > 1:
@@ -765,6 +834,8 @@ def edit_watcher(task_id, session, user_name, cinema_value, cin_url, movie_names
             restart = True
         if changed:
             save_tasks()
+    if "seat rows" in changed or restart:
+        seat_rows.forget(task_id)  # what was free in the rows before: read again, for the rows it has now
     if restart:
         wake_engine.set()
 
@@ -779,6 +850,9 @@ def edit_watcher(task_id, session, user_name, cinema_value, cin_url, movie_names
                 " It starts over with these, so if bookings are already open you hear straight away."
                 if restart and live.get("status") == "Active" else "")
         msg = callout("ok", f"Saved the {esc(title)} watcher", f"Changed: {esc(', '.join(changed))}.{note} {see}")
+    far = release.warning(after)
+    if far:
+        msg += callout("warn", esc(far[0]), esc(far[1]))
     mode, form = leave_edit(session, current_city)
     session.setdefault("sent", {}).pop("watchers", None)
     session["sent"].pop("status", None)
@@ -787,16 +861,17 @@ def edit_watcher(task_id, session, user_name, cinema_value, cin_url, movie_names
 
 
 def save_watcher(session, user_name, cinema_value, cin_url, movie_names, formats, slots, date_val, max_alerts_val,
-                 seats_min_val, ntfy_top, tg_tok, tg_chat, disc_url, ntfy_tok, current_city, request: gr.Request):
+                 seats_min_val, ntfy_top, tg_tok, tg_chat, disc_url, ntfy_tok, rows_val, current_city, request: gr.Request):
     """The form's main button: Start watching, or Save changes while a watcher is being edited.
     Returns (result, watchers, status, session, edit info, banner, Save button, Cancel button, *form)."""
     session = session if session is not None else {}
     if session.get("editing"):
         return edit_watcher(session["editing"], session, user_name, cinema_value, cin_url, movie_names, formats, slots,
                             date_val, max_alerts_val, seats_min_val, ntfy_top, tg_tok, tg_chat, disc_url, current_city,
-                            request, ntfy_tok)
+                            request, ntfy_tok, rows_val)
     result = add_new_watcher(session, user_name, cinema_value, cin_url, movie_names, formats, slots, date_val,
-                             max_alerts_val, seats_min_val, ntfy_top, tg_tok, tg_chat, disc_url, request, ntfy_tok)
+                             max_alerts_val, seats_min_val, ntfy_top, tg_tok, tg_chat, disc_url, request, ntfy_tok,
+                             rows_val)
     return result + (session,) + (keep(),) * (4 + FORM_OUTPUTS)
 
 
@@ -921,6 +996,12 @@ def run_watcher_action(payload, session):
         session.get("sent", {}).clear()
         views = live_views(session)
         return (session,) + views[:2] + (engine_note_html(session), engine_button(), views[3])
+    if action == "seatmaps":  # Settings: seat maps after alerts, on or off (the admin only)
+        if session.get("admin"):
+            state["seatmaps"] = not state.get("seatmaps")
+            add_log(f"🗺️ Seat maps after alerts turned {'on' if state['seatmaps'] else 'off'}.", owners=())
+            toast(True, f"Seat maps after alerts are {'on' if state['seatmaps'] else 'off'}.")
+        return (session, keep(), keep(), engine_note_html(session), keep(), keep())
     if action == "ntfyswap":  # their key was nearly used up: their page made a new account's (ntfy_connect.js)
         ok, msg = swap_ntfy_key(session, task_id, value)
         if ok:

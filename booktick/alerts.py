@@ -210,6 +210,7 @@ def alert_links(show):
 # What each kind of alert says, and the buttons it has: (label, choice) for actions.apply.
 BUTTONS = {
     "opened": [("Booked it, stop watching", "stop"), ("Got it, keep watching", "keep")],
+    "rows_back": [("Booked it, stop watching", "stop"), ("Got it, keep watching", "keep")],
     "catchup": [("Booked it, stop watching", "stop"), ("Got it, keep watching", "keep")],
     "reopened": [("Booked it, stop watching", "stop"), ("Got it, keep watching", "keep")],
     "reminder": [("Booked it, stop watching", "stop"), ("Got it, keep watching", "keep")],
@@ -251,6 +252,9 @@ def wording(kind, name, shows, count, max_alerts, reason, place=""):
         added = "a new show" if len(shows) == 1 else f"{len(shows)} new shows"
         return (f"🆕 {'New show' if len(shows) == 1 else 'New shows'} added: {name}",
                 f"{place or 'The cinema'} added {added} (bookings there were already open).")
+    if kind == "rows_back":  # rows.py: seats free next to each other in the rows the watcher picked
+        return (f"🎟️ Seats in your rows: {name}",
+                f"{place or 'The cinema'} has seats free in the rows you picked:")
     if kind == "seats_back":
         return (f"🎟️ Seats released: {name}",
                 f"{place or 'The cinema'} released seats in {plural(len(shows), 'show')} already on sale.")
@@ -274,7 +278,7 @@ def wording(kind, name, shows, count, max_alerts, reason, place=""):
 
 
 def send_task_notification(task, shows, place, kind="opened", count=1, max_alerts=1, reason=None, date=None, test=False,
-                           cinema_url=None):
+                           cinema_url=None, note=None):
     """Send one alert to every channel on the task. Returns [(channel, ok, detail), ...].
 
     `place` is the cinema, or "Cinemas in <city>". `kind` is opened, reopened, reminder,
@@ -290,6 +294,8 @@ def send_task_notification(task, shows, place, kind="opened", count=1, max_alert
     else:
         headline, intro = wording(kind, name, shows, count, max_alerts, reason,
                                   place=cinema_short(place, task.get("city")) if place else "")
+        if note:  # which seats: rows.py's "H7–H8, K12–K14"
+            intro = f"{intro} {note}."
     lines = show_lines(shows, city=task.get("city"), kind=kind)
     if shows:
         links = alert_links(shows[0])
@@ -422,12 +428,12 @@ def send_seatmap(task, show, place, png, free, total, image_link):
     return results
 
 
-def send_report(task, headline, lines, link):
+def send_report(task, headline, lines, link, tags=("bar_chart",)):
     """A seat tracker's end-of-day report: the main findings, and a link to the full report."""
     results = []
     topic = (task.get("ntfy_topic") or "").strip()
     if topic:
-        payload = {"topic": topic, "title": headline, "priority": 3, "tags": ["bar_chart"],
+        payload = {"topic": topic, "title": headline, "priority": 3, "tags": list(tags),
                    "message": "\n".join(f"• {line}" for line in lines) + ("\n\nTap for the full report." if link else "")}
         if link:
             payload["click"] = link

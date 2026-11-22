@@ -88,6 +88,10 @@ CINEMA_FLAP_GAP = 600        # "closed at <cinema>" at most this often per cinem
 CITY_SPREAD_GAP = 180        # a city-wide watcher names the cinemas that opened since, at most this often
 ALERT_LOG_KEEP = 12          # alerts a watcher's card lists (the newest)
 MAX_SEATMAPS = 8             # seat maps sent when bookings open: one per matching show, earliest first
+# Seat maps after an alert: off unless the SEATMAPS variable on the Space is "on" (the admin can
+# also switch them on or off in Settings, until the next restart).
+SEATMAPS = os.environ.get("SEATMAPS", "").strip().lower() in ("1", "on", "true", "yes")
+RELEASE_GAP_DAYS = 45        # show dates this far from the movie's release get a warning (release.py)
 
 # --- Seat tracker ---------------------------------------------------------------
 TRACK_DAYS_AHEAD = 7         # how far ahead a tracker's day can be
