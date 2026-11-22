@@ -4,8 +4,9 @@ They read a few tags in the page's HTML head (og:title, og:description, og:image
 twin tags) without running the page's script. Gradio's page template has slots for them but
 leaves the image and description empty, and points og:url at gradio.app. So once the app is up
 (register): the template's og:url becomes this app's address and its Gradio credit goes, the
-config gets the image and description the template reads, and /share.png serves a 1200x630
-card, drawn here on first request (no image file in the repo: a Space takes plain git pushes).
+config gets the image and description the template reads, and /share.jpg serves a 1200x630
+card, drawn here once at startup (no image file in the repo: a Space takes plain git pushes).
+Crawlers give up after a few seconds, so the card is handed out straight from memory.
 """
 import io
 import os
@@ -108,11 +109,12 @@ def draw_card():
         card.alpha_composite(tilted, (730 + i * 165, 105 + i * 40))
 
     out = io.BytesIO()
-    card.convert("RGB").save(out, "PNG", optimize=True)
+    # A JPEG, about a third of the PNG's size: WhatsApp skips preview images over about 300 KB.
+    card.convert("RGB").save(out, "JPEG", quality=86, optimize=True, progressive=True)
     return out.getvalue()
 
 
-def card_png():
+def card_image():
     with _card_lock:
         if _card["png"] is None:
             _card["png"] = draw_card()
@@ -147,19 +149,79 @@ def patch_template():
     return True
 
 
+# The link-preview fetchers of WhatsApp, Facebook, X/Twitter, Telegram, Slack, Discord, LinkedIn,
+# iMessage and the like (by their User-Agent). Search engines aren't in it: they get the app.
+PREVIEW_BOTS = ("facebookexternalhit", "facebot", "whatsapp", "twitterbot", "telegrambot", "slackbot",
+                "discordbot", "linkedinbot", "skypeuripreview", "pinterest", "redditbot", "embedly", "vkshare",
+                "snapchat", "viber", "line/", "kakaotalk", "iframely")
+
+
+def preview_page(base):
+    """A small HTML page with BookTick's preview tags, for link-preview bots."""
+    import html
+
+    e = lambda text: html.escape(str(text), quote=True)  # noqa: E731
+    image = f"{base}/share.jpg"
+    return (
+        "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\">"
+        f"<title>{e(SHARE_TITLE)}</title>"
+        f"<meta name=\"description\" content=\"{e(SHARE_DESCRIPTION)}\">"
+        f"<meta property=\"og:type\" content=\"website\"><meta property=\"og:site_name\" content=\"{e(APP_NAME)}\">"
+        f"<meta property=\"og:url\" content=\"{e(base)}/\"><meta property=\"og:title\" content=\"{e(SHARE_TITLE)}\">"
+        f"<meta property=\"og:description\" content=\"{e(SHARE_DESCRIPTION)}\">"
+        f"<meta property=\"og:image\" content=\"{e(image)}\"><meta property=\"og:image:type\" content=\"image/jpeg\">"
+        f"<meta property=\"og:image:width\" content=\"{W}\"><meta property=\"og:image:height\" content=\"{H}\">"
+        f"<meta name=\"twitter:card\" content=\"summary_large_image\"><meta name=\"twitter:title\" content=\"{e(SHARE_TITLE)}\">"
+        f"<meta name=\"twitter:description\" content=\"{e(SHARE_DESCRIPTION)}\">"
+        f"<meta name=\"twitter:image\" content=\"{e(image)}\">"
+        f"</head><body><h1>{e(APP_NAME)}</h1><p>{e(SHARE_DESCRIPTION)}</p>"
+        f"<p><a href=\"{e(base)}/\">Open {e(APP_NAME)}</a></p></body></html>"
+    ).encode("utf-8")
+
+
+class PreviewForBots:
+    """In front of the app: a GET of the page from a link-preview bot gets preview_page."""
+
+    def __init__(self, inner, page):
+        self.inner, self.page = inner, page
+
+    async def __call__(self, scope, receive, send):
+        if scope.get("type") == "http" and scope.get("method") in ("GET", "HEAD") and scope.get("path") in ("/", ""):
+            agent = dict(scope.get("headers") or []).get(b"user-agent", b"").decode("latin-1").lower()
+            if any(bot in agent for bot in PREVIEW_BOTS):
+                await send({"type": "http.response.start", "status": 200, "headers": [
+                    (b"content-type", b"text/html; charset=utf-8"), (b"content-length", str(len(self.page)).encode()),
+                    (b"cache-control", b"public, max-age=3600")]})
+                await send({"type": "http.response.body", "body": b"" if scope["method"] == "HEAD" else self.page})
+                return
+        await self.inner(scope, receive, send)
+
+
 def register(demo):
     """Once the app is up: the preview tags, and /share.png."""
     from fastapi.responses import Response
 
     base = PUBLIC_URL or ""
-    demo.config["thumbnail"] = f"{base}/share.png" if base else ""
+    demo.config["thumbnail"] = f"{base}/share.jpg" if base else ""
     demo.config["simple_description"] = SHARE_DESCRIPTION
     demo.config["og_url"] = f"{base}/" if base else ""
     demo.config["title"] = demo.config.get("title") or SHARE_TITLE
     patch_template()
 
-    @demo.app.get("/share.png")
+    # Link-preview bots get a small page with just the preview tags: Gradio's own page is a few
+    # hundred KB and slow to build, and they give up after a few seconds. People get the app.
+    app = demo.app
+    if app.middleware_stack is None:
+        app.middleware_stack = app.build_middleware_stack()
+    app.middleware_stack = PreviewForBots(app.middleware_stack, preview_page(base))
+
+    # Drawn now, in the background, so the first crawler doesn't wait for it.
+    threading.Thread(target=card_image, daemon=True, name="booktick-share-card").start()
+
+    @demo.app.get("/share.jpg")
+    @demo.app.get("/share.png")  # the address the first version used
     async def share_card():
-        import anyio  # drawing it takes a moment the first time: not on the event loop
-        png = await anyio.to_thread.run_sync(card_png)
-        return Response(png, media_type="image/png", headers={"Cache-Control": "public, max-age=86400"})
+        if _card["png"] is None:  # still being drawn: wait for it, off the event loop
+            import anyio
+            await anyio.to_thread.run_sync(card_image)
+        return Response(_card["png"], media_type="image/jpeg", headers={"Cache-Control": "public, max-age=86400"})
