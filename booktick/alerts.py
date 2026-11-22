@@ -49,13 +49,48 @@ def ntfy_account(token=None, timeout=8):
             "per": limits.get("basis"), "reset_at": stats.get("reset_at")}
 
 
+# The ntfy key BookTick's own notes go out with (never alerts): NTFY_NOTE_TOKEN, or a free account
+# the Space made itself once the one before had used up its messages (new_note_account). Kept in
+# memory: after a restart it's NTFY_NOTE_TOKEN (or none) again.
+_note = {"key": NTFY_NOTE_TOKEN, "made_at": 0.0}
+
+
+def note_token():
+    return _note["key"]
+
+
+def new_note_account():
+    """Sign up a new free ntfy account for BookTick's notes, and use its key from now on. Returns
+    the key; raises when ntfy won't make one (it allows only a few sign-ups per address a day)."""
+    import secrets
+    import time
+
+    for _ in range(2):
+        user, password = "booktick-notes-" + secrets.token_hex(5), secrets.token_urlsafe(18)
+        res = requests.post("https://ntfy.sh/v1/account", json={"username": user, "password": password}, timeout=10)
+        if res.status_code == 409:
+            continue  # that name was taken: another one
+        res.raise_for_status()
+        res = requests.post("https://ntfy.sh/v1/account/token", json={"label": "BookTick notes"},
+                            auth=(user, password), timeout=10)
+        res.raise_for_status()
+        key = (res.json() or {}).get("token") or ""
+        if not key.startswith("tk_"):
+            raise ValueError("ntfy didn't send a key back")
+        _note.update(key=key, made_at=time.time())
+        return key
+    raise ValueError("ntfy didn't make the account")
+
+
 def send_ntfy_notice(topic, title, message, click=None):
-    """A plain note to an ntfy topic (not about shows), with NTFY_NOTE_TOKEN when set. [(channel, ok, detail)]."""
+    """A plain note to an ntfy topic (not about shows), with BookTick's notes key when there is
+    one (note_token). [(channel, ok, detail)]."""
     payload = {"topic": topic, "title": title, "message": message, "priority": 4, "tags": ["warning"]}
     if click:
         payload["click"] = click
     try:
-        headers = {"Authorization": f"Bearer {NTFY_NOTE_TOKEN}"} if NTFY_NOTE_TOKEN else None
+        key = note_token()
+        headers = {"Authorization": f"Bearer {key}"} if key else None
         res = requests.post("https://ntfy.sh", json=payload, headers=headers, timeout=10)
         return [("ntfy", res.ok, "sent" if res.ok else response_error(res))]
     except Exception as e:

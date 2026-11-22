@@ -122,16 +122,16 @@ def live_views(session, force=False):
 
 
 def poll_status(session):
-    """Every few seconds from each open tab: what changed, and (for the admin) the Traffic panel
-    and the engine card (with what ntfy says is left)."""
+    """Every few seconds from each open tab: what changed, the Settings engine card (with how much
+    of their ntfy is left), and for the admin the Traffic panel."""
     if not session or not session.get("owner"):
         return session, keep(), keep(), keep(), keep(), keep(), keep()
     if session.get("admin"):
         panel = fresh(session, "traffic", traffic_html())
-        engine_card = fresh(session, "engine", engine_note_html(session))
     else:
         traffic.seen(session["owner"])  # this browser still has BookTick open
-        panel = engine_card = keep()
+        panel = keep()
+    engine_card = fresh(session, "engine", engine_note_html(session))
     return (session,) + live_views(session) + (panel, engine_card)
 
 

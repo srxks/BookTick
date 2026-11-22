@@ -685,16 +685,24 @@ def ntfy_low(t):
     return left is not None and left <= NTFY_LOW_LEFT
 
 
-def ntfy_left_html(t):
-    """'ntfy: 241 of 250 messages left · resets in 5 h', from what ntfy last said about this
-    watcher's own key (catchup.key_allowance; nothing until it's been asked)."""
-    info = catchup.key_allowance(t.get("ntfy_token")) if t.get("ntfy_token") else None
-    if not info:
-        return ""
-    if ntfy_low(t):
-        return ('<p class="bt-ntfy-left">ntfy: nearly used up for today, so a fresh free ntfy account is being '
-                "set up for you.</p>")
-    return f'<p class="bt-ntfy-left">ntfy: {esc(catchup.describe_allowance(info))}</p>'
+def your_ntfy_rows(session):
+    """[(label, value)] for Settings: what ntfy last said about this person's own ntfy key(s), one
+    per browser they've set ntfy up in (catchup.key_allowance; "Checking…" until it's been asked)."""
+    owner = (session or {}).get("owner")
+    if not owner:
+        return []
+    with tasks_lock:
+        keys = list(dict.fromkeys(t["ntfy_token"] for t in state["tasks"].values()
+                                  if t.get("owner") == owner and t.get("ntfy_token")
+                                  and t.get("status") in access.OPEN_STATUSES))
+    rows = []
+    for i, key in enumerate(keys):
+        label = "Your ntfy" if len(keys) == 1 else f"Your ntfy ({i + 1} of {len(keys)} browsers)"
+        if ntfy_low({"ntfy_token": key}):
+            rows.append((label, "Nearly used up for today: a fresh free account is being set up for you"))
+        else:
+            rows.append((label, catchup.describe_allowance(catchup.key_allowance(key))))
+    return rows
 
 
 def full_watcher_card(task_id, t, session):
@@ -798,7 +806,6 @@ def full_watcher_card(task_id, t, session):
   {last_html}
   {paused_note}
   <div class="bt-chans">{icon("bell")}{channel_chips(t, detailed=bool(session.get("admin") or mine))}</div>
-  {ntfy_left_html(t) if session.get("admin") or mine else ""}
   {seats_min_html(task_id, t) if status != "Expired" else ""}
   {admin_meta(task_id, t) if session.get("admin") else ""}
   <div class="bt-actions">{"".join(actions)}</div>
@@ -1096,7 +1103,9 @@ def engine_note_html(session):
     else:
         note = callout("ok", "Running", f"Every watched page is checked every {state['interval_sec']} seconds.")
     if not session.get("admin"):
-        return note
+        mine = your_ntfy_rows(session)  # how much of their own ntfy account is left today
+        grid = "".join(f"<div><dt>{esc(k)}</dt><dd>{esc(v)}</dd></div>" for k, v in mine)
+        return note + (f'<dl class="bt-health">{grid}</dl>' if grid else "")
     h = engine.health()
     with tasks_lock:
         everything = list(state["tasks"].values())
@@ -1109,7 +1118,7 @@ def engine_note_html(session):
             ("District pages", f"{h['pages']} watched · {h['pages'] - h.get('dormant', 0)} loaded each round · "
                                f"{h['inflight']} loading · {h['failing']} failing"),
             ("Checks", f"{state['check_count']} since the last restart")]
-    rows += catchup.ntfy_status_rows()  # what ntfy says is left, and why the last note didn't go
+    rows += your_ntfy_rows(session) + catchup.ntfy_status_rows()  # yours, BookTick's, and the last note
     grid = "".join(f"<div><dt>{k}</dt><dd>{esc(v)}</dd></div>" for k, v in rows)
     return note + f'<dl class="bt-health">{grid}</dl>'
 

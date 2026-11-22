@@ -87,7 +87,7 @@ def log_time(task):
 # A watcher whose only channel is ntfy, with no key of its own, shares the Space's small free
 # allowance with everyone, so on a busy day its alerts don't arrive. It's paused (paused_for
 # "ntfy_token") until its owner saves it again (the page sets ntfy up then), or adds Telegram or Discord (handlers.edit_watcher
-# starts it again). Each topic is told once, by ntfy (with NTFY_NOTE_TOKEN when it's set), as soon
+# starts it again). Each topic is told once, by ntfy (with BookTick's notes key when there is one), as soon
 # as ntfy takes the note (at most TELL_BATCH a minute).
 TELL_BATCH = 20
 TELL_RETRY = 600
@@ -130,6 +130,30 @@ def tell_paused(tasks, now=None):
         outbox.send(f"ntfy-note:{topic}", lambda topic=topic, ids=tuple(ids): _tell(topic, ids))
 
 
+RENEW_EVERY = 1800  # a new account for notes at most this often, so a broken ntfy can't make it loop
+
+
+def renew_note_account():
+    """BookTick's notes ran out of messages: sign up a new free ntfy account for them (ntfy's
+    maintainer allowed a new account once one's allowance is used up). True if it did."""
+    from . import alerts, engine
+
+    if engine._thread is None or not engine._thread.is_alive():
+        return False  # only the running app makes accounts (never a test)
+    if time.time() - alerts._note["made_at"] < RENEW_EVERY:
+        return False
+    alerts._note["made_at"] = time.time()  # even if it fails: wait before trying again
+    try:
+        alerts.new_note_account()
+    except Exception as e:
+        add_log(f"⚠️ Couldn't make a new ntfy account for BookTick's notes: {e}", owners=())
+        return False
+    add_log("🔑 BookTick's notes had used up today's ntfy messages, so a new free ntfy account sends them now.",
+            owners=())
+    _status["at"] = 0.0  # ask ntfy about it soon
+    return True
+
+
 NOTE_TITLE = "⏸ BookTick paused your watcher"
 NOTE_BODY = ("ntfy couldn't take all of BookTick's alerts, so yours might not reach you. To fix it, open BookTick "
              "and tap Resume on your watcher. That's it: it starts watching again straight away.")
@@ -145,6 +169,13 @@ def _tell(topic, ids):
     delivered = any(ok for _, ok, _ in results)
     if not delivered:  # why, for the admin's engine card (ntfy_status_rows)
         _state["note_error"] = (time.time(), next((str(detail) for _, ok, detail in results if not ok), "no answer"))
+    if rate_limited(results) and renew_note_account():
+        with tasks_lock:  # try these again at the next minute, with the new account
+            for tid in ids:
+                task = state["tasks"].get(tid)
+                if task is not None:
+                    task.pop("ntfy_telling", None)
+        return
     with tasks_lock:
         for tid in ids:
             task = state["tasks"].get(tid)
@@ -159,18 +190,17 @@ def _tell(topic, ids):
 # ntfy's own answer, for the admin's engine card
 # ---------------------------------------------------------------------------
 # How much of ntfy's allowance is left: for this Space's internet address (alerts and notes sent
-# without a key) and for NTFY_NOTE_TOKEN's account. Asked from the Space itself, in the
+# without a key) and for BookTick's notes account. Asked from the Space itself, in the
 # background, at most once a minute, and only while the engine runs (so never from tests).
 STATUS_EVERY = 60
 _status = {"at": 0.0, "busy": False, "space": None, "note": None}
 
 
 def _ask_ntfy():
-    from .alerts import ntfy_account
-    from .config import NTFY_NOTE_TOKEN
+    from .alerts import note_token, ntfy_account
 
     try:
-        for name, token in (("space", None), ("note", NTFY_NOTE_TOKEN)):
+        for name, token in (("space", None), ("note", note_token())):
             if name == "note" and not token:
                 _status["note"] = None
                 continue
@@ -217,13 +247,13 @@ def describe_allowance(info, now=None):
 def ntfy_status_rows(now=None):
     """[(label, value)] for the admin's engine card: what ntfy says is left, and why the last
     note didn't go (if one didn't). Never waits on ntfy: it shows the last answer."""
-    from .config import NTFY_NOTE_TOKEN
+    from .alerts import note_token
 
     now = now or time.time()
     refresh_status(now)
-    rows = [("ntfy, this Space's address", describe_allowance(_status["space"], now))]
-    if NTFY_NOTE_TOKEN:
-        rows.append(("ntfy, note token", describe_allowance(_status["note"], now)))
+    rows = [("BookTick's shared ntfy (sent without a key)", describe_allowance(_status["space"], now))]
+    if note_token():
+        rows.append(("BookTick's notes account", describe_allowance(_status["note"], now)))
     error = _state.get("note_error")
     if error:
         mins = int((now - error[0]) // 60)
