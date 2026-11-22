@@ -78,9 +78,9 @@ Then open **Settings → Admin**, enter the key and press **Unlock**. On the Spa
 
 Fill in one or more on the **New watcher** tab:
 
-1. **ntfy** (easiest): install the ntfy app, tap **+** and subscribe to a topic nobody would guess, like `arun_tickets_982`. Enter the same topic in BookTick
-2. **Telegram**: create a bot with [@BotFather](https://t.me/BotFather) and send it any message, then get your chat ID from [@userinfobot](https://t.me/userinfobot)
-3. **Discord**: in your server, **Edit channel → Integrations → Webhooks → New webhook**, then copy its URL
+1. **Telegram** (recommended): send `/newbot` to [@BotFather](https://t.me/BotFather) and copy the token it replies with. Open your new bot and press **Start**, then press **Start** in [@userinfobot](https://t.me/userinfobot): the number it replies with is your chat ID
+2. **Discord**: in your server, **Edit channel → Integrations → Webhooks → New webhook**, then copy its URL
+3. **ntfy**: install the ntfy app, tap **+** and subscribe to a topic nobody would guess, like `arun_tickets_982`. Enter the same topic in BookTick
 
 ntfy.sh limits how many messages it takes from one internet address a day (about 250 on its free tier), and every user's ntfy alert comes from the Space's address. For more, create an account on [ntfy.sh](https://ntfy.sh), make an access token (`tk_…`) and add it as the `NTFY_TOKEN` secret: alerts then count against that account's allowance, which ntfy's paid plans raise. Alerts ntfy turns away are sent again, once per watcher, as soon as it takes them, if bookings are still open.
 

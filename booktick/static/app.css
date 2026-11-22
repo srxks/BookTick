@@ -299,6 +299,12 @@ html.bt-booting .bt-dir .icon-wrap::before {
 .bt-accordion > div:not(.label-wrap) { padding: 0 14px 14px !important; }
 .bt-hint { margin: 0 0 10px !important; font-size: .86rem; color: var(--bt-muted); }
 .bt-hint b { color: var(--bt-text); }
+.bt-steps-mini { display: grid; gap: 5px; padding-left: 20px !important; line-height: 1.5; }
+.bt-steps-mini li { margin: 0 !important; padding-left: 2px; }
+.bt-steps-mini a { color: var(--bt-text) !important; text-decoration: none !important; }
+.bt-steps-mini a:hover b { color: var(--bt-brand); }
+.bt-steps-mini code { font-size: .8rem; padding: 1px 5px; border-radius: 6px; color: var(--bt-text);
+  background: var(--bt-surface-2); border: 1px solid var(--bt-line); }
 .bt-cta-row { gap: 10px !important; }
 .bt-cta-row button { min-height: 46px; font-weight: 700 !important; }
 

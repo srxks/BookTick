@@ -6,6 +6,7 @@ from urllib.parse import quote
 
 import gradio as gr
 
+from .config import NOTICE
 from .views import ICONS, logo_svg
 
 STATIC = os.path.join(os.path.dirname(__file__), "static")
@@ -118,7 +119,13 @@ HEAD = "\n".join([
     "<script>",
     read_static("app.js"),
     "</script>",
-])
+] + ([
+    # config.NOTICE: a note at the top of the page for a few seconds. It sits outside Gradio's
+    # page (scoped app.css can't reach it), so it brings its own styles, the same in both themes.
+    f"<script>window.BT_NOTICE = {json.dumps(NOTICE)};</script>",
+    "<style>", read_static("notice.css"), "</style>",
+    "<script>", read_static("notice.js"), "</script>",
+] if NOTICE else []))
 
 
 def favicon_file():

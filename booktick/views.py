@@ -126,13 +126,33 @@ def callout(tone, title, body="", icon_name=None):
             f'<div><div class="bt-callout-title">{title}</div>{body_html}</div></div>')
 
 
-def phone_tip_html(test_button_id):
-    """Under the ntfy topic: phones can hold alerts back to save battery, so send a test first.
-    Its link presses the form's own Send test alert button (see data-bt-press in app.js)."""
+TELEGRAM_STEPS = (
+    '<ol class="bt-hint bt-steps-mini">'
+    '<li>In Telegram, open <a href="https://t.me/BotFather" target="_blank" rel="noopener noreferrer"><b>@BotFather</b></a> '
+    "and send <code>/newbot</code>. Give it any name, then a username ending in <code>bot</code> "
+    "(like <code>arun_tickets_bot</code>).</li>"
+    "<li>It replies with a <b>token</b> like <code>123456789:AAH…</code>. Paste it in <b>Bot token</b>.</li>"
+    "<li>Tap the link to your new bot in that reply and press <b>Start</b>. A bot can only message you after you do.</li>"
+    '<li>Open <a href="https://t.me/userinfobot" target="_blank" rel="noopener noreferrer"><b>@userinfobot</b></a> '
+    "and press <b>Start</b>. The number it replies with (<b>Id</b>) is your <b>Chat ID</b>.</li>"
+    "<li>Tap <b>Send test alert</b> below and check it arrives.</li>"
+    "</ol>"
+)
+NTFY_NOTE = callout(
+    "warn", "ntfy can miss alerts on busy days",
+    "ntfy's free service only takes so many alerts a day from BookTick, shared by everyone using it. "
+    "Add Telegram or Discord too, so you hear when tickets open.",
+)
+
+
+def phone_tip_html(test_button_id, app="ntfy"):
+    """Under the alert app's fields: phones can hold alerts back to save battery, so send a test
+    first. Its link presses the form's own Send test alert button (see data-bt-press in app.js)."""
+    sound = " Open your bot's chat → its name → Notifications to pick a loud sound." if app == "Telegram" else ""
     return callout(
         "info", "Phones can mute alerts to save battery",
-        "<b>Android:</b> Settings → Apps → ntfy → Battery → Unrestricted<br>"
-        "<b>iPhone:</b> Settings → Notifications → ntfy → Allow, and let it through Focus<br>"
+        f"<b>Android:</b> Settings → Apps → {app} → Battery → Unrestricted<br>"
+        f"<b>iPhone:</b> Settings → Notifications → {app} → Allow, and let it through Focus.{sound}<br>"
         f'<button type="button" class="bt-link bt-tip-test" data-bt-press="{test_button_id}">'
         f'Send a test alert first{icon("arrow")}</button> and check it pops up.',
         icon_name="phone",

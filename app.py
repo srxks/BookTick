@@ -23,9 +23,9 @@ from booktick.engine import start_engine
 from booktick.storage import start_storage
 from booktick.theme import CSS, HEAD, favicon_file, theme
 from booktick.traffic import start_traffic
-from booktick.views import (about_html, admin_status_html, cinema_picker_html, date_picker_html, format_picker_html,
-                            engine_note_html, footer_html, header_html, hint, icon, logs_skeleton, movie_picker_html,
-                            phone_tip_html,
+from booktick.views import (NTFY_NOTE, TELEGRAM_STEPS, about_html, admin_status_html, cinema_picker_html,
+                            date_picker_html, format_picker_html, engine_note_html, footer_html, header_html, hint, icon,
+                            logs_skeleton, movie_picker_html, phone_tip_html,
                             status_skeleton, step_head, watchers_skeleton)
 
 # ---------------------------------------------------------------------------
@@ -105,25 +105,27 @@ with gr.Blocks(title=f"{APP_NAME} · Movie ticket alerts for District", theme=th
                         preview_out = gr.HTML(elem_id="bt-preview")
 
                     with gr.Column(elem_classes="bt-step"):
-                        gr.HTML(step_head("2", "Where should we alert you?", "Fill in one or more. ntfy is the quickest to set up."))
+                        gr.HTML(step_head("2", "Where should we alert you?", "Fill in one or more. Telegram is the most reliable."))
                         user_name_input = gr.Textbox(
                             label="Your name", value="", placeholder="e.g. Arun", max_lines=1, elem_id="bt-name",
                             info="Shown on the watcher card so you can spot yours.",
                         )
                         with gr.Tabs(elem_id="bt-channel-tabs"):
-                            with gr.Tab("ntfy (easiest)"):
+                            with gr.Tab("Telegram (recommended)"):
+                                gr.HTML(TELEGRAM_STEPS)
+                                with gr.Row():
+                                    tg_token_input = gr.Textbox(label="Bot token", type="password", placeholder="123456789:AAH…")
+                                    tg_chat_input = gr.Textbox(label="Chat ID", placeholder="123456789", max_lines=1)
+                                gr.HTML(phone_tip_html("bt-test-btn", "Telegram"), elem_classes="bt-root-html")
+                            with gr.Tab("Discord"):
+                                gr.HTML('<p class="bt-hint">In your server: <b>Edit channel → Integrations → Webhooks → New webhook</b>, then copy its URL.</p>')
+                                disc_hook_input = gr.Textbox(label="Webhook URL", placeholder="https://discord.com/api/webhooks/…", max_lines=1)
+                            with gr.Tab("ntfy"):
+                                gr.HTML(NTFY_NOTE, elem_classes="bt-root-html")
                                 gr.HTML('<p class="bt-hint">Install the free <b>ntfy</b> app, tap <b>+</b> and subscribe to a topic. Enter the same topic here.</p>')
                                 ntfy_topic_input = gr.Textbox(label="ntfy topic", placeholder="e.g. arun_tickets_982", max_lines=1,
                                                               elem_id="bt-ntfy")
                                 gr.HTML(phone_tip_html("bt-test-btn"), elem_classes="bt-root-html")
-                            with gr.Tab("Telegram"):
-                                gr.HTML('<p class="bt-hint">Create a bot with <b>@BotFather</b> and send it any message. Get your chat ID from <b>@userinfobot</b>.</p>')
-                                with gr.Row():
-                                    tg_token_input = gr.Textbox(label="Bot token", type="password", placeholder="123456:ABC-DEF…")
-                                    tg_chat_input = gr.Textbox(label="Chat ID", placeholder="123456789", max_lines=1)
-                            with gr.Tab("Discord"):
-                                gr.HTML('<p class="bt-hint">In your server: <b>Edit channel → Integrations → Webhooks → New webhook</b>, then copy its URL.</p>')
-                                disc_hook_input = gr.Textbox(label="Webhook URL", placeholder="https://discord.com/api/webhooks/…", max_lines=1)
 
                     with gr.Column(elem_classes="bt-step"):
                         gr.HTML(step_head("3", "When tickets open", "Choose how many alerts to get, send a test, then start watching."))
@@ -185,17 +187,19 @@ with gr.Blocks(title=f"{APP_NAME} · Movie ticket alerts for District", theme=th
                         tr_name = gr.Textbox(label="Your name", value="", placeholder="e.g. Arun", max_lines=1, elem_id="bt-tr-name",
                                              info="Shown on the tracker card so you can spot yours.")
                         with gr.Tabs(elem_id="bt-tr-channel-tabs"):
-                            with gr.Tab("ntfy (easiest)"):
-                                tr_ntfy = gr.Textbox(label="ntfy topic", placeholder="e.g. arun_tickets_982", max_lines=1,
-                                                     elem_id="bt-tr-ntfy")
-                                gr.HTML(phone_tip_html("bt-tr-test-btn"), elem_classes="bt-root-html")
-                            with gr.Tab("Telegram"):
+                            with gr.Tab("Telegram (recommended)"):
+                                gr.HTML(TELEGRAM_STEPS)
                                 with gr.Row():
-                                    tr_tg_token = gr.Textbox(label="Bot token", type="password", placeholder="123456:ABC-DEF…")
+                                    tr_tg_token = gr.Textbox(label="Bot token", type="password", placeholder="123456789:AAH…")
                                     tr_tg_chat = gr.Textbox(label="Chat ID", placeholder="123456789", max_lines=1)
                             with gr.Tab("Discord"):
                                 tr_discord = gr.Textbox(label="Webhook URL", placeholder="https://discord.com/api/webhooks/…",
                                                         max_lines=1)
+                            with gr.Tab("ntfy"):
+                                gr.HTML(NTFY_NOTE, elem_classes="bt-root-html")
+                                tr_ntfy = gr.Textbox(label="ntfy topic", placeholder="e.g. arun_tickets_982", max_lines=1,
+                                                     elem_id="bt-tr-ntfy")
+                                gr.HTML(phone_tip_html("bt-tr-test-btn"), elem_classes="bt-root-html")
                         with gr.Row(elem_classes="bt-cta-row"):
                             tr_test_btn = gr.Button("Send test alert", variant="secondary", scale=1, min_width=150,
                                                     elem_id="bt-tr-test-btn")

@@ -23,6 +23,29 @@ PUBLIC_URL = (os.environ.get("PUBLIC_URL", "").strip()
 # from this Space's address against its free allowance (about 250 a day), shared by every user.
 NTFY_TOKEN = os.environ.get("NTFY_TOKEN", "").strip()
 
+# --- A note for everyone ------------------------------------------------------------
+# Shown at the top of the page for a few seconds each time it opens (it stays while you hover
+# or touch it). Set NOTICE = None to stop showing it.
+NOTICE = {
+    "title": "Didn't expect this to be the tweet to hit 😭",
+    "body": "So many of you showed up that the free setup behind BookTick couldn't keep up. Your watchers kept "
+            "tracking tickets the whole time, but ntfy's free service only takes so many alerts a day from one app, "
+            "and we blew way past that, so a lot of ntfy alerts never reached your phone. Really sorry! Please check "
+            "your watchers once, and add Telegram or Discord for alerts for now (Telegram's first in the form, with "
+            "steps). Looking for a better free fix!",
+    "link": {"text": "Follow @booktick_chennai on Telegram",
+             "url": "https://t.me/booktick_chennai",
+             "lead": "Booking updates for Doomsday and Dune in Chennai, in one channel:",
+             # District's posters (its CDN), shown beside the link
+             "posters": [
+                 ["Avengers: Doomsday", "https://cdn.district.in/movies-assets/images/cinema/"
+                                        "avenger-%20(1)-3e6ab470-d6ae-11f1-9d08-63dbb7fa7e8c.jpg"],
+                 ["Dune: Part Three", "https://cdn.district.in/movies-assets/images/cinema/"
+                                      "dune-3-b6b76310-d2a3-11f1-8420-573362bdcd46.jpg"],
+             ]},
+    "seconds": 3,
+}
+
 # --- Checking -------------------------------------------------------------------
 DEFAULT_INTERVAL = 15        # seconds between checks of the same District page
 MIN_INTERVAL, MAX_INTERVAL = 5, 60

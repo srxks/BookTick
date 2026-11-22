@@ -25,13 +25,17 @@ GUIDE_HTML = f"""
 
 <section>
   <h2>2. Choose where alerts go</h2>
-  <p>Fill in one or more. ntfy is the quickest.</p>
+  <p>Fill in one or more. Telegram is the most reliable.</p>
   <ul>
-    <li><b>ntfy:</b> install the free ntfy app, tap <b>+</b> and subscribe to a topic, then enter the same topic in BookTick.
-      Pick a name nobody would guess, like <code>arun_tickets_982</code>: anyone who knows it can read your alerts.</li>
-    <li><b>Telegram:</b> create a bot with <b>@BotFather</b> and send it any message. Get your chat ID from
-      <b>@userinfobot</b>, then enter the bot token and chat ID.</li>
+    <li><b>Telegram (recommended):</b> in Telegram, message <b>@BotFather</b> with <code>/newbot</code>, give your bot a
+      name and a username ending in <code>bot</code>, and copy the token it replies with. Open your new bot and press
+      <b>Start</b> (a bot can only message you after that). Then press <b>Start</b> in <b>@userinfobot</b>: the number it
+      replies with is your chat ID. Enter both in BookTick.</li>
     <li><b>Discord:</b> in your server, <b>Edit channel → Integrations → Webhooks → New webhook</b>, then copy its URL.</li>
+    <li><b>ntfy:</b> install the free ntfy app, tap <b>+</b> and subscribe to a topic, then enter the same topic in BookTick.
+      Pick a name nobody would guess, like <code>arun_tickets_982</code>: anyone who knows it can read your alerts.
+      ntfy's free service only takes so many alerts from BookTick a day, so on busy days some may not arrive: add
+      Telegram or Discord too.</li>
   </ul>
   <p>Tap <b>Send test alert</b> to check it reaches you, then <b>Start watching</b>.</p>
 </section>

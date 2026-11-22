@@ -18,6 +18,13 @@ def ntfy_headers():
     return {"Authorization": f"Bearer {NTFY_TOKEN}"} if NTFY_TOKEN else None
 
 
+def shared_chat(chat_id):
+    """A Telegram channel (@name, or -100…) or group (a negative id): everyone in it sees the alert,
+    so it gets no "Booked it? Stop" button, which would stop the watcher for all of them."""
+    chat_id = str(chat_id or "").strip()
+    return chat_id.startswith(("@", "-"))
+
+
 def rate_limited(results):
     """Did ntfy turn an alert away for sending too many (HTTP 429)? Then it's owed (catchup.py)."""
     return any(channel == "ntfy" and not ok and ("limit" in str(detail).lower() or "429" in str(detail))
@@ -253,7 +260,7 @@ def send_task_notification(task, shows, place, kind="opened", count=1, max_alert
             + (["", "👉 " + link_line] if link_line else [])
         )
         body = {"chat_id": tg_chat, "text": text, "parse_mode": "HTML", "disable_web_page_preview": True}
-        if page and buttons:
+        if page and buttons and not shared_chat(tg_chat):
             body["reply_markup"] = {"inline_keyboard": [[{"text": "Booked it? Stop or keep watching", "url": page}]]}
         try:
             res = requests.post(f"https://api.telegram.org/bot{tg_token}/sendMessage", json=body, timeout=10)
