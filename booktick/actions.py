@@ -36,6 +36,9 @@ def find(token):
         own = task.get("action_token")
         if own and secrets.compare_digest(own, token):
             return task
+    for task in state["tasks"].values():  # a copy merged into this one (duplicates.py) sent the alert
+        if any(secrets.compare_digest(str(old), token) for old in task.get("merged_tokens") or ()):
+            return task
     return None
 
 

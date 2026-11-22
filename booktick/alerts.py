@@ -7,9 +7,21 @@ from urllib.parse import urlparse
 import requests
 
 from .actions import action_url
-from .config import APP_NAME, BRAND_DISCORD_COLOR
+from .config import APP_NAME, BRAND_DISCORD_COLOR, NTFY_TOKEN
 from .core import fmt_clock, fmt_price, fmt_when, now_ist, plural, redact, seats_text, shorten, task_cinemas
 from .district import city_label, query_url, short_cinema_name
+
+
+def ntfy_headers():
+    """With an ntfy account's token (NTFY_TOKEN), alerts count against that account's daily
+    allowance instead of the free one ntfy.sh gives this Space's internet address."""
+    return {"Authorization": f"Bearer {NTFY_TOKEN}"} if NTFY_TOKEN else None
+
+
+def rate_limited(results):
+    """Did ntfy turn an alert away for sending too many (HTTP 429)? Then it's owed (catchup.py)."""
+    return any(channel == "ntfy" and not ok and ("limit" in str(detail).lower() or "429" in str(detail))
+               for channel, ok, detail in results)
 
 
 def response_error(res):
@@ -112,6 +124,7 @@ def alert_links(show):
 # What each kind of alert says, and the buttons it has: (label, choice) for actions.apply.
 BUTTONS = {
     "opened": [("Booked it, stop watching", "stop"), ("Got it, keep watching", "keep")],
+    "catchup": [("Booked it, stop watching", "stop"), ("Got it, keep watching", "keep")],
     "reopened": [("Booked it, stop watching", "stop"), ("Got it, keep watching", "keep")],
     "reminder": [("Booked it, stop watching", "stop"), ("Got it, keep watching", "keep")],
     "more_seats": [("Booked it, stop watching", "stop")],
@@ -136,6 +149,10 @@ def wording(kind, name, shows, count, max_alerts, reason, place=""):
     at = f" at {place}" if place else ""
     if kind == "reopened":
         return f"🔁 Bookings reopened: {name}", f"They're back{at}. {n} with seats right now."
+    if kind == "catchup":  # catchup.py: an alert ntfy turned away earlier, sent once it takes them again
+        return (f"🚨 Bookings are open: {name}",
+                f"Our earlier alert didn't reach you (ntfy was overloaded). Bookings are open{at}: {n} with seats "
+                "right now.")
     if kind == "reminder":
         return f"🚨 [{count}/{max_alerts}] Still open: {name}", f"{n} still have seats{at}."
     if kind == "also_open":
@@ -219,7 +236,7 @@ def send_task_notification(task, shows, place, kind="opened", count=1, max_alert
             payload["actions"] = [{"action": "http", "label": label, "url": url, "method": "POST", "clear": True}
                                   for label, url in buttons]
         try:
-            res = requests.post("https://ntfy.sh", json=payload, timeout=10)
+            res = requests.post("https://ntfy.sh", json=payload, headers=ntfy_headers(), timeout=10)
             results.append(("ntfy", res.ok, "sent" if res.ok else response_error(res)))
         except Exception as e:
             results.append(("ntfy", False, str(e)))
@@ -287,7 +304,7 @@ def send_seatmap(task, show, place, png, free, total, image_link):
             res = requests.post("https://ntfy.sh", json={
                 "topic": topic, "title": title, "message": caption, "priority": 4, "tags": ["seat"],
                 "attach": image_link, "filename": "seatmap.png",
-            }, timeout=10)
+            }, headers=ntfy_headers(), timeout=10)
             results.append(("ntfy", res.ok, "sent" if res.ok else response_error(res)))
         except Exception as e:
             results.append(("ntfy", False, str(e)))
@@ -329,7 +346,7 @@ def send_report(task, headline, lines, link):
         if link:
             payload["click"] = link
         try:
-            res = requests.post("https://ntfy.sh", json=payload, timeout=10)
+            res = requests.post("https://ntfy.sh", json=payload, headers=ntfy_headers(), timeout=10)
             results.append(("ntfy", res.ok, "sent" if res.ok else response_error(res)))
         except Exception as e:
             results.append(("ntfy", False, str(e)))

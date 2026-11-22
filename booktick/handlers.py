@@ -13,11 +13,12 @@ from datetime import timedelta
 
 import gradio as gr
 
-from . import access, district, engine, tracker, traffic
+from . import access, district, duplicates, engine, tracker, traffic
 from .actions import new_token
 from .names import name_for
 from .alerts import describe_results, sample_shows, send_task_notification
-from .config import (DEFAULT_CITY, DEFAULT_URL, MAX_CINEMA_DAYS, MAX_CINEMAS_PER_WATCHER, MAX_INTERVAL, MAX_RANGE_DAYS,
+from .config import (DEFAULT_CITY, DEFAULT_URL, MAX_ALERTS, MAX_CINEMA_DAYS, MAX_CINEMAS_PER_WATCHER, MAX_INTERVAL,
+                     MAX_RANGE_DAYS,
                      MAX_TRACKED_SHOWS, MIN_INTERVAL,
                      PREVIEW_CACHE, SEATS_MIN_DEFAULT, SEATS_MIN_MAX, TIME_SLOTS, TRACK_DAYS_AHEAD)
 from .core import (add_log, date_label, dates_label, format_label, formats_label, json_list, log_lock, movie_list,
@@ -406,10 +407,23 @@ def read_watcher_form(session, cinema_value, cin_url, movie_names, formats, slot
         target_date_to=dates[1],
         formats=picked_formats(formats),
         time_slots=[s for s in (slots or []) if s in dict(SLOT_CHOICES).values()],
-        max_alerts=int(max_alerts_val or 5),
+        max_alerts=max(1, min(MAX_ALERTS, to_int(max_alerts_val) or 5)),
         seats_min=seats_min_choice(seats_min_val),
     )
     return settings, movies, None
+
+
+def already_watching(twins):
+    """The New watcher form's answer when each movie picked has a watcher like it already."""
+    see = f'<button type="button" class="bt-link" data-bt-goto="watchers">See {"it" if len(twins) == 1 else "them"} in Watchers{icon("arrow")}</button>'
+    first = twins[0]
+    movies = ", ".join(f"<b>{esc(t.get('movie_filter') or 'any movie')}</b>" for t in twins)
+    body = (f"Your {movies} watcher{'s' if len(twins) > 1 else ''} already look{'' if len(twins) > 1 else 's'} for "
+            f"these shows at <b>{esc(engine.task_place(first))}</b>, <b>{esc(task_dates_label(first))}</b>. "
+            "A second one would send every alert twice. To get alerts on another app too, tap <b>Edit</b> on "
+            f"{'it' if len(twins) == 1 else 'one'} and add it there. {see}")
+    return callout("info", "You're already watching this" if len(twins) == 1 else "You're already watching these",
+                   body), keep(), keep()
 
 
 def add_new_watcher(session, user_name, cinema_value, cin_url, movie_names, formats, slots, date_val, max_alerts_val,
@@ -424,11 +438,6 @@ def add_new_watcher(session, user_name, cinema_value, cin_url, movie_names, form
     if error:
         return fail(*error)
     network = access.network_id(request)
-    limit = access.watcher_limit_error(session, network, count=max(1, len(movies)))
-    if limit:
-        return fail("Can't add another watcher yet" if len(movies) < 2 else "Can't add that many watchers",
-                    esc(limit))
-
     name = shorten((user_name or "").strip() or name_for(session["owner"]), 40)
     city, cinemas = settings["city"], settings["cinemas"]
     now = time.time()
@@ -451,10 +460,24 @@ def add_new_watcher(session, user_name, cinema_value, cin_url, movie_names, form
             created_ts=now + i / 1000,  # keeps them in the order picked
         )
         created.append(task)
-    with tasks_lock:
+    with tasks_lock:  # checked and added in one go, so tapping Start twice can't make two
+        twins, fresh_ones = [], []
         for task in created:
+            twin = duplicates.twin_of(task, list(state["tasks"].values()) + fresh_ones)
+            if twin:
+                twins.append(twin)
+            else:
+                fresh_ones.append(task)
+        if not fresh_ones:
+            return already_watching(twins)
+        limit = access.watcher_limit_error(session, network, count=len(fresh_ones))
+        if limit:
+            return fail("Can't add another watcher yet" if len(fresh_ones) < 2 else "Can't add that many watchers",
+                        esc(limit))
+        for task in fresh_ones:
             state["tasks"][task["id"]] = task
         save_tasks()
+    created = fresh_ones
     wake_engine.set()
 
     first = created[0]
@@ -476,6 +499,11 @@ def add_new_watcher(session, user_name, cinema_value, cin_url, movie_names, form
         msg = callout("ok", f"{len(created)} watchers are live, one for each movie",
                       f"{titles}: each watches ({esc(how)}) at <b>{esc(where_text)}</b>, "
                       f"<b>{esc(task_dates_label(first))}</b>. Booking one stops only that one. {see}")
+    if twins:
+        skipped = ", ".join(f"<b>{esc(t.get('movie_filter') or 'any movie')}</b>" for t in twins)
+        msg += callout("info", "Already watching " + ("that one" if len(twins) == 1 else "some of those"),
+                       f"{skipped}: you already have a watcher for {'it' if len(twins) == 1 else 'each'} with these "
+                       "settings, so no second one was made.")
     session.setdefault("sent", {}).pop("watchers", None)
     session["sent"].pop("status", None)
     return msg, fresh(session, "watchers", watchers_html(session)), fresh(session, "status", status_html(session))
@@ -524,7 +552,7 @@ def watcher_form_values(task, fallback_city):
         "formats_value": json.dumps(task_formats(task)),
         "slots": [s for s in (task.get("time_slots") or []) if s in dict(SLOT_CHOICES).values()],
         "date": start if start >= end else f"{start}..{end}",
-        "max_alerts": max(1, min(20, to_int(task.get("max_alerts")) or 5)),
+        "max_alerts": max(1, min(MAX_ALERTS, to_int(task.get("max_alerts")) or 5)),
         "seats_min": seats_min(task),
         "name": task.get("user_label") or "",
         "ntfy": task.get("ntfy_topic") or "", "tg_token": SAVED if token else "",
@@ -594,20 +622,14 @@ def cancel_edit(session, current_city):
     return (session,) + mode + ("",) + form
 
 
-CHANGE_LABELS = [
-    ("movie", lambda t: str(t.get("movie_filter") or "").strip().lower()),
-    ("cinemas", lambda t: (t.get("scope"), t.get("city") if t.get("scope") == "city" else None,
-                         sorted(district.cinema_id_from_url(c["url"]) or c["url"] for c in task_cinemas(t)))),
-    ("formats", lambda t: sorted(f.lower() for f in task_formats(t))),
-    ("show times", lambda t: sorted(t.get("time_slots") or [])),
-    ("dates", lambda t: (max(task_dates(t)[0], today_ist()), task_dates(t)[-1])),
+CHANGE_LABELS = duplicates.WATCHES + [  # what it looks for, then how it alerts
     ("alerts when bookings open", lambda t: to_int(t.get("max_alerts"))),
     ("seats released alerts", lambda t: seats_min(t)),
     ("alert channels", lambda t: tuple(t.get(k) or "" for k in ("ntfy_topic", "telegram_token", "telegram_chat_id",
                                                                   "discord_webhook"))),
     ("name", lambda t: t.get("user_label") or ""),
 ]
-WATCH_CHANGES = {"movie", "cinemas", "formats", "show times", "dates"}
+WATCH_CHANGES = {what for what, _ in duplicates.WATCHES}
 
 
 def edit_watcher(task_id, session, user_name, cinema_value, cin_url, movie_names, formats, slots, date_val,
@@ -647,6 +669,13 @@ def edit_watcher(task_id, session, user_name, cinema_value, cin_url, movie_names
         live = state["tasks"].get(task_id)
         if live is None:
             return fail("That watcher is gone", "It was deleted while you were editing it.")
+        future = dict(after, status="Active" if revive else live.get("status"))
+        twin = duplicates.twin_of(future, state["tasks"].values(), skip_id=task_id) if restart else None
+        if twin and duplicates.is_open_watcher(future):
+            return fail("You already have this watcher",
+                        f"Your other <b>{esc(twin.get('movie_filter') or 'any movie')}</b> watcher already looks for "
+                        f"these shows at <b>{esc(engine.task_place(twin))}</b>, <b>{esc(task_dates_label(twin))}</b>, "
+                        "and two would send every alert twice. Change something here, or delete one of them.")
         for key in ("cinema_url", "cinema_name", "format_filter"):
             live.pop(key, None)
         live.update({k: after[k] for k in list(settings) + ["movie_filter", "user_label"]})

@@ -317,18 +317,39 @@ def submit(priority, job):
         return False
 
 
+_asked = {}  # show link -> [(task, place, done)]: a snapshot queued, and everyone waiting for it
+_asked_lock = threading.Lock()
+
+
 def request(task, show, place, done):
-    """Queue a snapshot; `done(task, show, place, image_id)` runs when it's ready. Never blocks."""
+    """Queue a snapshot; `done(task, show, place, image_id)` runs when it's ready. Never blocks.
+    Watchers asking for a show that's already queued share its one snapshot (and queue slot)."""
+    key = show.get("url")
+    with _asked_lock:
+        if key in _asked:
+            _asked[key].append((task, place, done))
+            return True
+        _asked[key] = [(task, place, done)]
+
     def job(browser):
         try:
-            image_id = snapshot(browser, show, place)
+            image_id, error = snapshot(browser, show, place), None
         except Exception as e:
-            add_log(f"⚠️ [{task.get('user_label', 'Watcher')}] couldn't take the seat map: {shorten(e, 120)}",
-                    (task.get("owner"),))
+            image_id, error = None, e
             browser.close()  # start a fresh browser next time
-            return
-        done(task, show, place, image_id)
-    return submit(0, job)
+        with _asked_lock:
+            waiting = _asked.pop(key, [])
+        for who, where, then in waiting:
+            if error is None:
+                then(who, show, where, image_id)
+            else:
+                add_log(f"⚠️ [{who.get('user_label', 'Watcher')}] couldn't take the seat map: {shorten(error, 120)}",
+                        (who.get("owner"),))
+    if submit(0, job):
+        return True
+    with _asked_lock:
+        _asked.pop(key, None)
+    return False
 
 
 def request_layout(url, done):

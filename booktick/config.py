@@ -19,15 +19,22 @@ ADMIN_KEY = os.environ.get("ADMIN_KEY", "").strip()
 # sets SPACE_HOST by itself; anywhere else, set PUBLIC_URL. Without either, alerts have no buttons.
 PUBLIC_URL = (os.environ.get("PUBLIC_URL", "").strip()
               or (f"https://{os.environ['SPACE_HOST'].strip()}" if os.environ.get("SPACE_HOST") else "")).rstrip("/")
+# An ntfy.sh access token (tk_…), from an ntfy account. Without one, ntfy.sh counts every alert
+# from this Space's address against its free allowance (about 250 a day), shared by every user.
+NTFY_TOKEN = os.environ.get("NTFY_TOKEN", "").strip()
 
 # --- Checking -------------------------------------------------------------------
 DEFAULT_INTERVAL = 15        # seconds between checks of the same District page
 MIN_INTERVAL, MAX_INTERVAL = 5, 60
 CITY_LIST_MAX_AGE = 60       # city-wide watchers re-read a city's cinema list at most this often
-FETCH_WORKERS = 4            # District pages fetched at the same time
+FETCH_WORKERS = 8            # District pages fetched at the same time
+ALERT_WORKERS = 16           # watchers alerted at the same time (outbox.py)
+DATES_TRUSTED_FOR = 90       # a place's list of dates with shows counts for this long after it was read…
+DORMANT_RECHECK = 180        # …and a page for a date it doesn't list is still loaded this often, to be sure
 MAX_BACKOFF = 600            # longest wait before retrying a page that keeps failing (seconds)
 MAX_BLOCK_BACKOFF = 1800     # longest pause for everyone when District turns requests away
 MAX_RANGE_DAYS = 7           # longest date range one watcher can cover
+MAX_ALERTS = 5               # most "bookings open" alerts (the first, then reminders) a watcher can ask for
 KEEP_FINISHED_DAYS = 7       # finished watchers are removed this many days after their last date
 SEATS_MIN_DEFAULT = 5        # seats a show must get back (from sold out too) for a "seats released" alert…
 SEATS_MIN_SAVED = 1          # watchers saved before there was a choice keep alerting for any seat

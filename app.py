@@ -15,7 +15,7 @@ from booktick.actions import register as register_actions
 from booktick.guide import GUIDE_HTML
 from booktick.seatmap import register as register_seatmap
 from booktick.tracker import register as register_reports
-from booktick.config import (APP_NAME, DEFAULT_CINEMA_LABEL, DEFAULT_CITY, DEFAULT_URL, FORMAT_CHOICES,
+from booktick.config import (APP_NAME, DEFAULT_CINEMA_LABEL, DEFAULT_CITY, DEFAULT_URL, FORMAT_CHOICES, MAX_ALERTS,
                              MAX_INTERVAL, MIN_INTERVAL, SEATS_MIN_DEFAULT, SEATS_MIN_MAX)
 from booktick.core import state, today_ist
 from booktick.district import city_label
@@ -128,7 +128,7 @@ with gr.Blocks(title=f"{APP_NAME} · Movie ticket alerts for District", theme=th
                     with gr.Column(elem_classes="bt-step"):
                         gr.HTML(step_head("3", "When tickets open", "Choose how many alerts to get, send a test, then start watching."))
                         max_alerts_slider = gr.Slider(
-                            label="Alerts when bookings open", minimum=1, maximum=20, value=5, step=1,
+                            label="Alerts when bookings open", minimum=1, maximum=MAX_ALERTS, value=MAX_ALERTS, step=1,
                             info="The first alert plus reminders, one per check, until you tap a button in one. "
                                  "After that, BookTick still tells you if seats free up or bookings close and reopen.",
                         )

@@ -5,20 +5,22 @@ per cinema + date, or per movie + city + date for city-wide watchers) and hands 
 that are due to the workers. Watchers on the same page share one fetch. A page that fails
 is retried later and later; if District starts turning requests away, everyone waits.
 """
+import functools
 import random
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
 from datetime import timedelta
 
-from . import district, onsale, seatmap, tracker
+from . import catchup, district, duplicates, onsale, outbox, seatmap, tracker
 from .actions import new_token
-from .alerts import alert_links, describe_results, send_seatmap, send_task_notification
-from .config import (ALERT_LOG_KEEP, CINEMA_FLAP_GAP, CITY_LIST_MAX_AGE, CITY_SPREAD_GAP, DAY_END_MARGIN, FETCH_WORKERS, KEEP_FINISHED_DAYS, MAX_BACKOFF, MAX_BLOCK_BACKOFF,
+from .alerts import alert_links, describe_results, rate_limited, send_seatmap, send_task_notification
+from .config import (ALERT_LOG_KEEP, CINEMA_FLAP_GAP, CITY_LIST_MAX_AGE, CITY_SPREAD_GAP, DATES_TRUSTED_FOR, DAY_END_MARGIN,
+                     DORMANT_RECHECK, FETCH_WORKERS, KEEP_FINISHED_DAYS, MAX_ALERTS, MAX_BACKOFF, MAX_BLOCK_BACKOFF,
                      MAX_SEATMAPS, MORE_SEATS_GAP, NEW_SHOWS_GAP, SEATS_BACK_GAP, SEATS_MIN_DEFAULT, TIME_SLOTS)
 from .core import (add_log, dates_label, format_matches, now_ist, plural, seats_min, shorten, state, task_cinemas,
                    task_dates, task_formats,
-                   tasks_lock, to_date, today_ist, wake_engine)
+                   tasks_lock, to_date, to_int, today_ist, wake_engine)
 from .storage import save_tasks
 
 
@@ -154,12 +156,15 @@ def shows_place(task, shows):
     return f"{len(names)} cinemas in {district.city_label(task.get('city'))}"
 
 
-def check_task(task, page, date, place, shows):
+def check_task(task, page, date, place, shows, send=True):
     """Compare one page's shows with one watcher, and alert on what changed.
 
     A watcher alerts when bookings open (and repeats it as reminders), when they close again
     (taken off sale, or sold out), when they reopen, and when seats free up. It keeps
     watching until its dates pass or someone taps "Booked it" in an alert.
+
+    With send=False the alert isn't sent here: it's returned (a function that sends it), for
+    check_page to send alongside the other watchers' (None when there's nothing to send).
     """
     listed = [s for s in shows if on_date(s, date)]
     matched = [s for s in listed if wanted(task, s, date)]
@@ -223,7 +228,7 @@ def check_task(task, page, date, place, shows):
                       f"⏳ {day}{plural(held[1], 'show')} listed, but District isn't taking bookings yet")
         set_result(task, page, result, where, main=entry is None or not city)
 
-        max_alerts = max(1, int(task.get("max_alerts", 5)))
+        max_alerts = max(1, min(MAX_ALERTS, to_int(task.get("max_alerts")) or 5))
         # Which of its own cinemas have seats now (a city's listings aren't one of them). Each one
         # that opens after the first gets its own alert: on a watcher with several cinemas, or a
         # city-wide watcher that also follows a few.
@@ -344,6 +349,9 @@ def check_task(task, page, date, place, shows):
         elif freed and quiet and now - task.get("last_more_ts", 0) >= SEATS_BACK_GAP:
             event, alert_shows = "seats_back", freed  # seats came back in shows already listed
             task["last_more_ts"] = now
+        if event is None and task.get("catchup") and phase == "open" and open_now:
+            event, alert_shows = "catchup", open_now  # an alert ntfy turned away, sent again (catchup.py)
+            task.pop("catchup", None)
 
         current = seat_counts(matched)
         if base is None or settling or event in ("opened", "reopened", "also_open", "closed", "cinema_closed",
@@ -375,7 +383,7 @@ def check_task(task, page, date, place, shows):
             if event is None:
                 save_tasks()
         if event is None:
-            return
+            return None
         # Closed means every one of its cinemas, so name them all; anything else is about this page's cinema.
         place_name = task_place(task) if event == "closed" else where
         if entry is None and city and event != "closed" and alert_shows:
@@ -395,11 +403,25 @@ def check_task(task, page, date, place, shows):
         save_tasks()
         snapshot = dict(task)
 
+    delivery = functools.partial(deliver, snapshot, event, record, alert_shows, place_name, max_alerts, reason, date,
+                                 cinema_url)
+    if not send:
+        return delivery
+    delivery()
+    return None
+
+
+def deliver(snapshot, event, record, alert_shows, place_name, max_alerts, reason, date, cinema_url):
+    """Send an alert check_task decided on: log it, send it to each of the watcher's channels,
+    note how that went, and ask for seat maps when bookings have just opened."""
+    if event == "catchup":  # to ntfy only: its other channels had the alert ntfy turned away
+        snapshot = dict(snapshot, telegram_token="", telegram_chat_id="", discord_webhook="")
     owners = owners_of(snapshot)
     name = snapshot.get("user_label", "Watcher")
     count = max_alerts - snapshot.get("reminders_left", 0)
     shows_text = plural(len(alert_shows), "matching show")
     add_log({
+        "catchup": f"🔥 [{name}] bookings are open at {place_name}: sending the alert ntfy turned away earlier…",
         "opened": f"🔥 [{name}] bookings are open at {place_name}: {shows_text} with seats! Alerting…",
         "reopened": f"🔁 [{name}] bookings reopened at {place_name}: {shows_text} with seats! Alerting…",
         "reminder": f"🔥 [{name}] still open at {place_name}. Reminder {count}/{max_alerts}…",
@@ -419,8 +441,26 @@ def check_task(task, page, date, place, shows):
     add_log(f"   [{name}] {describe_results(results)}", owners)
     with tasks_lock:
         record["ok"] = all(ok for _, ok, _ in results) if results else None  # None: no channels to send to
+        note_ntfy(snapshot, results)
     if event in ("opened", "reopened", "also_open"):
         request_seatmap(snapshot, alert_shows, place_name)
+
+
+def note_ntfy(snapshot, results):
+    """After an alert: mark its watcher owed when ntfy turned it away for sending too many, and
+    let it off once one gets through (catchup.py). Call with tasks_lock held."""
+    if not (snapshot.get("ntfy_topic") or "").strip():
+        return
+    limited = rate_limited(results)
+    delivered = any(channel == "ntfy" and ok for channel, ok, _ in results)
+    live = state["tasks"].get(snapshot.get("id"))
+    if live is not None and limited and not live.get("ntfy_owed"):
+        live["ntfy_owed"] = time.time()
+        save_tasks()
+    elif live is not None and delivered and live.get("ntfy_owed"):
+        live.pop("ntfy_owed", None)
+        save_tasks()
+    catchup.heard(limited, delivered)
 
 
 def request_seatmap(task, shows, place):
@@ -445,9 +485,13 @@ def seatmap_ready(task, show, place, image_id):
         live = state["tasks"].get(task.get("id"))
         if live:
             live.update(seatmap_id=image_id, seatmap_at=now_ist().strftime("%I:%M %p").lstrip("0"))
-    results = send_seatmap(task, show, place, hit["png"], hit["free"], hit["total"], seatmap.image_url(image_id))
-    add_log(f"🗺️ [{task.get('user_label', 'Watcher')}] seat map as bookings opened: {hit['free']} of {hit['total']} "
-            f"seats free. {describe_results(results)}", owners_of(task))
+
+    def send():
+        results = send_seatmap(task, show, place, hit["png"], hit["free"], hit["total"], seatmap.image_url(image_id))
+        add_log(f"🗺️ [{task.get('user_label', 'Watcher')}] seat map as bookings opened: {hit['free']} of "
+                f"{hit['total']} seats free. {describe_results(results)}", owners_of(task))
+    # After its opening alert, and without holding up the next snapshot (one show's map can go to dozens).
+    outbox.send(task.get("id"), send)
 
 
 def check_city_list(job, directory):
@@ -468,8 +512,74 @@ _pages = {}       # page -> {"next": time it's due, "fails": failures in a row}
 _inflight = set()  # pages being fetched right now
 _again = set()     # pages to check again as soon as the check they're in ends
 _block = {"until": 0.0, "strikes": 0}  # set when District turns requests away
-_stats = {"pages": 0, "failing": 0}
+_stats = {"pages": 0, "failing": 0, "dormant": 0}
 _pool = ThreadPoolExecutor(FETCH_WORKERS, thread_name_prefix="booktick-fetch")
+
+# Dates District hasn't listed yet. Every page of a cinema (or of a movie across a city) lists
+# the dates it has shows on, and the page for a date it doesn't list has none. So that date's
+# page needn't be loaded: whichever of the place's pages is loaded tells when the date is listed,
+# and its page is loaded straight away. Meanwhile its watchers are checked as if it had been
+# loaded (no shows). It's still loaded every DORMANT_RECHECK to be sure, and if District ever
+# shows a date's shows without listing the date, every page is loaded again for a day.
+_listed = {}    # place (a page without its date) -> {"dates": frozenset, "at": when it was read}
+_gating = {"off_until": 0.0}
+_plan = {"pages": {}, "sites": {}}  # the scheduler's latest plan, and its pages by place
+GATING_OFF_FOR = 86400
+
+
+def gate(pages, now):
+    """Mark the pages whose date their place doesn't list (job["dormant"]). Each place keeps one
+    page that's loaded (its earliest date, when none are listed), to hear when that changes.
+    Returns {place: [its pages]}."""
+    sites = {}
+    for page, job in pages.items():
+        job["dormant"] = False
+        if job["kind"] in ("cinema", "city") and job.get("date"):
+            sites.setdefault(page_base(page), []).append(page)
+    if now < _gating["off_until"]:
+        return sites
+    trusted_for = max(DATES_TRUSTED_FOR, 4 * state["interval_sec"])
+    for site, its in sites.items():
+        known = _listed.get(site)
+        if not known or now - known["at"] > trusted_for:
+            continue  # not read lately: load every page
+        for page in its:
+            pages[page]["dormant"] = pages[page]["date"] not in known["dates"]
+        if all(pages[page]["dormant"] for page in its):
+            pages[min(its, key=lambda p: pages[p]["date"])]["dormant"] = False
+    return sites
+
+
+def learn_dates(page, job, dates, place, shows):
+    """A page was loaded: note the dates its place lists, check its pages for other dates it
+    doesn't list (as if loaded: no shows), and load any whose date has just been listed."""
+    now = time.time()
+    date = job.get("date")
+    if date and date not in dates and any(on_date(s, date) for s in shows):
+        # Shows on a date District doesn't list: its list can't be trusted to skip pages.
+        if now >= _gating["off_until"]:
+            add_log("⚠️ District showed shows for a date it didn't list, so every page is loaded again for a day.",
+                    owners=())
+        _gating["off_until"] = now + GATING_OFF_FOR
+        return
+    site = page_base(page)
+    _listed[site] = {"dates": frozenset(dates), "at": now}
+    plan = _plan
+    newly, quiet = [], []
+    for other in plan["sites"].get(site, []):
+        sibling = plan["pages"].get(other)
+        if other == page or not sibling or not sibling.get("dormant"):
+            continue
+        (newly if sibling["date"] in dates else quiet).append(other)
+    if newly:
+        check_again(newly)  # just listed: load it now, not at the next round
+    for other in quiet:
+        with _lock:
+            entry = _pages.get(other) or {}
+            if other in _inflight or now - entry.get("derived", 0) < state["interval_sec"] / 2:
+                continue  # being loaded right now, or already checked this round
+            _pages[other] = dict(entry, derived=now, next=entry.get("next", 0), fails=entry.get("fails", 0))
+        check_page(other, plan["pages"][other], place, [])
 
 
 def page_jobs(task, today):
@@ -514,20 +624,30 @@ def blocked_status(err):
     return status if status in (403, 429) else None
 
 
+def check_page(page, job, place, shows):
+    """One page's shows, past each watcher (and seat tracker) on it. Their alerts go out side by
+    side in the background (outbox.py): nobody's alert waits for anyone else's."""
+    for task in job["tasks"]:
+        if tracker.is_tracker(task):
+            tracker.observe(task, place, [s for s in shows if wanted(task, s, job["date"])])
+        else:
+            delivery = check_task(task, page, job["date"], place, shows, send=False)
+            if delivery:
+                outbox.send(task.get("id"), delivery)
+
+
 def run_page(page, job):
     kind = job["kind"]
     try:
         if kind == "list":
             check_city_list(job, district.city_directory(job["city"], max_age=CITY_LIST_MAX_AGE))
         else:
-            place, shows = district.fetch_shows(kind, page)
+            place, shows, dates = district.fetch_page(kind, page)
             if kind == "city":
                 place = f"Cinemas in {district.city_label(job['city'])}"
-            for task in job["tasks"]:
-                if tracker.is_tracker(task):
-                    tracker.observe(task, place, [s for s in shows if wanted(task, s, job["date"])])
-                else:
-                    check_task(task, page, job["date"], place, shows)
+            check_page(page, job, place, shows)
+            if dates is not None:
+                learn_dates(page, job, dates, place, shows)
         page_succeeded(page, kind, job)
     except Exception as e:
         page_failed(page, job, e)
@@ -553,12 +673,20 @@ def check_again(pages):
     wake_engine.set()
 
 
+def is_due(entry, job, now):
+    """Should this page be loaded now? A dormant one (its date isn't listed) only now and then."""
+    if entry.get("next", 0) > now:
+        return False
+    return not job.get("dormant") or now - entry.get("direct", 0) >= DORMANT_RECHECK
+
+
 def page_succeeded(page, kind, job):
     interval = CITY_LIST_MAX_AGE if kind == "list" else state["interval_sec"]
+    now = time.time()
     with _lock:
         recovered = _pages.get(page, {}).get("fails", 0) > 0
         # A little jitter so pages added together don't stay in lockstep.
-        _pages[page] = {"next": time.time() + interval * random.uniform(0.9, 1.1), "fails": 0}
+        _pages[page] = {"next": now + interval * random.uniform(0.9, 1.1), "fails": 0, "direct": now}
         _block["strikes"] = 0
     state["check_count"] += 1
     state["last_check_time"] = now_ist()
@@ -620,6 +748,15 @@ def housekeeping(today):
                 changed = True
                 add_log(f"📅 [{task.get('user_label', 'Watcher')}] the date has passed, so this watcher stopped.",
                         owners_of(task))
+        if duplicates.merge_all(state["tasks"]):  # a person's copies of one watcher: every alert would come twice
+            changed = True
+        for task in state["tasks"].values():  # saved when watchers could ask for more alerts than MAX_ALERTS
+            if (to_int(task.get("max_alerts")) or 0) > MAX_ALERTS:
+                task["max_alerts"] = MAX_ALERTS
+                task["reminders_left"] = min(to_int(task.get("reminders_left")) or 0, MAX_ALERTS - 1)
+                changed = True
+        if catchup.arm(state["tasks"]):  # alerts ntfy turned away: send them again once it takes them
+            changed = True
         if changed:
             save_tasks()
     for tid in reports:  # sending takes a few seconds, so not on the scheduler's thread
@@ -639,11 +776,14 @@ def scheduler():
                 with tasks_lock:
                     active = [t for t in state["tasks"].values() if t.get("status") == "Active"]
                 pages = plan(active, today)
+                sites = gate(pages, now)
+                _plan.update(pages=pages, sites=sites)
                 with _lock:
                     for page in [p for p in _pages if p not in pages and p not in _inflight]:
                         del _pages[page]  # nobody needs it any more
-                    _stats.update(pages=len(pages), failing=sum(1 for p in _pages.values() if p["fails"]))
-                    due = [p for p in pages if p not in _inflight and _pages.get(p, {}).get("next", 0) <= now]
+                    _stats.update(pages=len(pages), failing=sum(1 for p in _pages.values() if p["fails"]),
+                                  dormant=sum(1 for job in pages.values() if job.get("dormant")))
+                    due = [p for p, job in pages.items() if p not in _inflight and is_due(_pages.get(p, {}), job, now)]
                     _inflight.update(due)
                 for page in due:
                     _pool.submit(run_page, page, pages[page])
@@ -657,7 +797,7 @@ def health():
     """For the admin panel."""
     with _lock:
         blocked_for = max(0, int(_block["until"] - time.time()))
-        return dict(_stats, inflight=len(_inflight), blocked_for=blocked_for)
+        return dict(_stats, inflight=len(_inflight), blocked_for=blocked_for, alerts_waiting=outbox.backlog())
 
 
 _thread = None

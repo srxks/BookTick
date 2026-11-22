@@ -578,7 +578,7 @@ def city_open_html(task_id, t):
 ALERT_NAMES = {"opened": "Bookings open", "reopened": "Reopened", "reminder": "Reminder", "more_seats": "More seats",
                "also_open": "New cinema open", "spread": "More cinemas open", "new_shows": "New shows",
                "seats_back": "Seats released", "closed": "Closed", "cinema_closed": "Cinema closed",
-               "cinema_reopened": "Cinema reopened"}
+               "cinema_reopened": "Cinema reopened", "catchup": "Missed alert, sent again"}
 
 
 def sent_html(t, phase, tone, sent):
@@ -1051,7 +1051,8 @@ def engine_note_html(session):
     rows = [("Watchers", f"{sum(1 for t in tasks if t.get('status') == 'Active')} watching · {len(tasks)} in total"),
             ("Seat trackers", f"{sum(1 for t in trackers if t.get('status') == 'Active')} tracking · {len(trackers)} in total"),
             ("People", str(people)),
-            ("District pages", f"{h['pages']} watched · {h['inflight']} loading · {h['failing']} failing"),
+            ("District pages", f"{h['pages']} watched · {h['pages'] - h.get('dormant', 0)} loaded each round · "
+                               f"{h['inflight']} loading · {h['failing']} failing"),
             ("Checks", f"{state['check_count']} since the last restart")]
     grid = "".join(f"<div><dt>{k}</dt><dd>{esc(v)}</dd></div>" for k, v in rows)
     return note + f'<dl class="bt-health">{grid}</dl>'

@@ -52,9 +52,17 @@ def fetch_html(url, timeout=TIMEOUT):
     return res.content.decode("utf-8", errors="replace")
 
 
+NEXT_DATA_TAG = '<script id="__NEXT_DATA__" type="application/json">'
+
+
 def next_data(page):
-    match = re.search(r'<script id="__NEXT_DATA__" type="application/json">(.*?)</script>', page, re.DOTALL)
-    return json.loads(match.group(1)) if match else {}
+    start = page.find(NEXT_DATA_TAG)  # a plain search: much quicker than a regex over a 500 KB page
+    if start < 0:
+        match = re.search(r'<script id="__NEXT_DATA__"[^>]*>(.*?)</script>', page, re.DOTALL)
+        return json.loads(match.group(1)) if match else {}
+    start += len(NEXT_DATA_TAG)
+    end = page.find("</script>", start)
+    return json.loads(page[start:end]) if end > start else {}
 
 
 def dig(node, *keys):
@@ -208,9 +216,10 @@ def find_sessions(data):
     return [], []
 
 
-def parse_cinema_page(page, url):
-    """One cinema's page -> (cinema_name, shows). Each show has an IST `start` datetime."""
-    data = dig(next_data(page), "props", "pageProps", "data") or {}
+def parse_cinema_page(page, url, data=None):
+    """One cinema's page -> (cinema_name, shows). Each show has an IST `start` datetime.
+    `data` is the page's __NEXT_DATA__, when it's been read already."""
+    data = dig(next_data(page) if data is None else data, "props", "pageProps", "data") or {}
     # "cinemaName" is built from the link; the session block's meta has District's real name.
     real_names = [dig(block, "meta", "cinema", "name") for block in (data.get("serverState") or {}).values()
                   if isinstance(block, dict)]
@@ -273,9 +282,9 @@ def parse_cinema_page(page, url):
     return cinema_name, sort_shows(shows)
 
 
-def parse_city_movie_page(page, url):
+def parse_city_movie_page(page, url, data=None):
     """A movie's city page -> (movie_name, shows across every cinema in the city)."""
-    state = dig(next_data(page), "props", "pageProps", "data", "serverState") or {}
+    state = dig(next_data(page) if data is None else data, "props", "pageProps", "data", "serverState") or {}
     shows, movie_name = [], None
     for block in (state.get("movieSessions") or {}).values():
         if not isinstance(block, dict):
@@ -292,10 +301,41 @@ def parse_city_movie_page(page, url):
     return movie_name, sort_shows(shows)
 
 
-def fetch_shows(kind, url):
-    """Fetch and parse one page: kind is "cinema" or "city"."""
+ISO_DATE = re.compile(r"\d{4}-\d{2}-\d{2}")
+
+
+def listed_dates(data, kind):
+    """The dates District lists shows on, for a page's cinema (or its movie across the city),
+    whatever date the page itself is for: the row of dates its page lets you pick from.
+    A frozenset of "YYYY-MM-DD", or None when the page doesn't say."""
+    state = dig(data, "props", "pageProps", "data", "serverState") or {}
+    blocks = (state.get("movieSessions") or {}).values() if kind == "city" else state.values()
+    for block in blocks:
+        if not isinstance(block, dict):
+            continue
+        dates = dig(block, "data", "sessionDates")
+        if dates is None and kind == "city":
+            dates = dig(block, "meta", "showDates")
+        if isinstance(dates, list) and all(isinstance(d, str) and ISO_DATE.fullmatch(d) for d in dates):
+            return frozenset(dates)
+    return None
+
+
+def fetch_page(kind, url):
+    """Fetch and parse one page: (place, shows, listed_dates). kind is "cinema" or "city"."""
     page = fetch_html(url)
-    return parse_city_movie_page(page, url) if kind == "city" else parse_cinema_page(page, url)
+    data = next_data(page)  # read once: the shows and the dates both come from it
+    if kind == "city":
+        place, shows = parse_city_movie_page(page, url, data)
+    else:
+        place, shows = parse_cinema_page(page, url, data)
+    return place, shows, listed_dates(data, kind)
+
+
+def fetch_shows(kind, url):
+    """Fetch and parse one page: (place, shows). kind is "cinema" or "city"."""
+    place, shows, _ = fetch_page(kind, url)
+    return place, shows
 
 
 # ---------------------------------------------------------------------------
