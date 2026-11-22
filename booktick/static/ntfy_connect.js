@@ -1,84 +1,94 @@
-// "Connect ntfy": a free ntfy account and a key for BookTick, made right here in the browser.
-// The username and password go from this browser straight to ntfy.sh (never to BookTick); only
-// the key ntfy hands back is put in the form's ntfy key field, which BookTick saves with the
-// watcher so its alerts count against the person's own free ntfy allowance.
+// ntfy without any setup: when someone taps "Send test alert" or "Start watching" (or "Save
+// changes") with an ntfy topic but no ntfy key yet, this browser first makes a free ntfy account
+// with a random username and password and asks ntfy for a key, puts the key in the form's hidden
+// ntfy key field, then lets the tap go ahead. Only the key reaches BookTick; nobody ever needs the
+// username or password, and they aren't kept anywhere. The key makes ntfy count that person's
+// alerts against their own free allowance instead of BookTick's shared one.
 (() => {
   const NTFY = "https://ntfy.sh";
   // Plain-text bodies (ntfy reads the JSON anyway): the browser then asks ntfy nothing first, which
   // matters because ntfy turns that question away when the link carries a login (?auth=).
+  const plain = { "Content-Type": "text/plain" };
   const b64 = (s) => btoa(unescape(encodeURIComponent(s)));
   const b64url = (s) => b64(s).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
-  const why = async (res) => {
-    try {
-      const body = await res.json();
-      if (res.status === 429) return "ntfy says that's too many tries for now. Wait a few minutes and try again.";
-      return body.error ? `ntfy said: ${body.error}` : `ntfy answered ${res.status}.`;
-    } catch (e) {
-      return `ntfy answered ${res.status}.`;
-    }
+  const random = (n) => Array.from(crypto.getRandomValues(new Uint8Array(n)),
+                                   (b) => "abcdefghijkmnpqrstuvwxyz23456789"[b % 32]).join("");
+  const field = (id) => document.querySelector(`#${id} input, #${id} textarea`);
+  const say = (text, tone) => {
+    const el = document.querySelector("[data-bt-ntfy-status]");
+    if (el) { el.textContent = text; el.dataset.tone = tone || ""; }
   };
 
-  const connect = async (button) => {
-    const box = button.closest(".bt-ntfy-connect");
-    const userEl = box.querySelector("[data-bt-ntfy-user]");
-    const passEl = box.querySelector("[data-bt-ntfy-pass]");
-    const status = box.querySelector("[data-bt-ntfy-status]");
-    const say = (text, tone) => { status.textContent = text; status.dataset.tone = tone || ""; };
-    // Left empty: a random username and password. Nobody needs them again: the key is what counts.
-    const random = (n) => Array.from(crypto.getRandomValues(new Uint8Array(n)),
-                                     (b) => "abcdefghijkmnpqrstuvwxyz23456789"[b % 32]).join("");
-    const picked = Boolean(userEl.value.trim());
-    const user = userEl.value.trim() || "booktick-" + random(10);
-    const pass = passEl.value || random(24);
-    if (picked && !passEl.value) return say("Add the password for that ntfy account too.", "err");
-    if (!/^[A-Za-z0-9._@+-]{3,64}$/.test(user)) {
-      return say("Usernames can use letters, numbers and . _ - (3 or more).", "err");
-    }
-    button.disabled = true;
-    say("Connecting to ntfy…");
-    // ntfy's ?auth=: the Authorization header ("Basic " + base64 of user:pass), base64url'd again.
-    const auth = b64url("Basic " + b64(user + ":" + pass));
-    const newKey = () => fetch(`${NTFY}/v1/account/token?auth=${auth}`, {
-      method: "POST", headers: { "Content-Type": "text/plain" }, body: JSON.stringify({ label: "BookTick" }),
-    });
-    try {
-      let res = await newKey();
-      let made = false;
-      if (res.status === 401) {  // no such account yet (or the wrong password): make it
-        const signup = await fetch(`${NTFY}/v1/account`, {
-          method: "POST", headers: { "Content-Type": "text/plain" },
-          body: JSON.stringify({ username: user, password: pass }),
-        });
-        if (signup.status === 409) {
-          return say(picked ? "That username is taken. If it's yours, check the password; or leave both empty."
-                            : "Please tap Connect ntfy again.", "err");
-        }
-        if (!signup.ok) return say(await why(signup), "err");
-        made = true;
-        res = await newKey();
-      }
-      if (!res.ok) return say(await why(res), "err");
+  // A new free ntfy account and its key. Resolves to the key, or throws with what to tell them.
+  const makeKey = async () => {
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const user = "booktick-" + random(10);
+      const pass = random(24);
+      const signup = await fetch(`${NTFY}/v1/account`, {
+        method: "POST", headers: plain, body: JSON.stringify({ username: user, password: pass }),
+      });
+      if (signup.status === 409) continue;  // that random name was taken: another one
+      if (signup.status === 429) throw new Error("ntfy is busy right now. Try again in a few minutes.");
+      if (!signup.ok) throw new Error(`ntfy didn't make the account (${signup.status}). Try again in a moment.`);
+      const auth = b64url("Basic " + b64(user + ":" + pass));  // ntfy's ?auth=: the Authorization header, base64url'd
+      const res = await fetch(`${NTFY}/v1/account/token?auth=${auth}`, {
+        method: "POST", headers: plain, body: JSON.stringify({ label: "BookTick" }),
+      });
+      if (!res.ok) throw new Error(`ntfy didn't give a key (${res.status}). Try again in a moment.`);
       const key = (await res.json()).token || "";
-      if (!/^tk_/.test(key)) return say("ntfy didn't send a key back. Try again in a moment.", "err");
-      const field = document.querySelector("#bt-ntfy-token input, #bt-ntfy-token textarea");
-      if (field) {
-        field.value = key;
-        field.dispatchEvent(new Event("input", { bubbles: true }));  // tells Gradio the value changed
-      }
-      passEl.value = "";
-      say(`✓ Connected${made ? "" : " to your ntfy account"}. Now tap Send test alert, then save.`, "ok");
-    } catch (e) {
-      say("Couldn't reach ntfy just now. Check your connection and try again.", "err");
+      if (!/^tk_/.test(key)) throw new Error("ntfy didn't send a key back. Try again in a moment.");
+      return key;
+    }
+    throw new Error("Couldn't set up ntfy just now. Try again in a moment.");
+  };
+
+  // A card paused for ntfy (catchup.pause_unreachable): its Resume makes the key, then hands it to
+  // BookTick with the card's own action channel (BT.send in app.js), which saves it and resumes.
+  document.addEventListener("click", async (e) => {
+    const button = e.target.closest && e.target.closest("[data-bt-ntfy-resume]");
+    if (!button || button.disabled) return;
+    e.preventDefault();
+    const label = button.querySelector("span");
+    const was = label ? label.textContent : "";
+    button.disabled = true;
+    if (label) label.textContent = "Setting up ntfy…";
+    try {
+      const key = await makeKey();
+      const card = button.closest(".bt-card");
+      if (card) card.classList.add("is-busy");
+      window.BookTick.send("ntfyresume-" + key, button.getAttribute("data-bt-ntfy-resume"));
+    } catch (err) {
+      if (label) label.textContent = "Couldn't reach ntfy. Tap to try again";
+      setTimeout(() => { if (label) label.textContent = was; }, 6000);
     } finally {
       button.disabled = false;
     }
-  };
-
-  document.addEventListener("click", (e) => {
-    const button = e.target.closest && e.target.closest("[data-bt-ntfy-connect]");
-    if (button) {
-      e.preventDefault();
-      connect(button);
-    }
   });
+
+  let busy = false;
+  let letThrough = null;  // the button whose next click goes ahead (after the key is in)
+  document.addEventListener("click", async (e) => {
+    const button = e.target.closest && e.target.closest("#bt-test-btn, #bt-save-btn");
+    if (!button) return;
+    if (letThrough === button) { letThrough = null; return; }
+    const topic = field("bt-ntfy");
+    const key = field("bt-ntfy-token");
+    if (!topic || !key || !topic.value.trim() || key.value.trim()) return;  // no ntfy, or a key already
+    e.preventDefault();
+    e.stopImmediatePropagation();  // hold the tap until the key is in
+    if (busy) return;
+    busy = true;
+    say("Setting up ntfy for you…");
+    try {
+      key.value = await makeKey();
+      key.dispatchEvent(new Event("input", { bubbles: true }));  // tells Gradio the value changed
+      say("✓ ntfy is set up.", "ok");
+      setTimeout(() => { letThrough = button; button.click(); }, 300);  // once Gradio has the key
+    } catch (err) {
+      say(err && err.message && !/fetch/i.test(err.message) ? err.message
+        : "Couldn't reach ntfy just now. Check your connection and try again.", "err");
+    } finally {
+      busy = false;
+    }
+  }, true);  // capture: runs before Gradio's own click handler
 })();

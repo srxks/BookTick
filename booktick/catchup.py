@@ -86,7 +86,7 @@ def log_time(task):
 # ---------------------------------------------------------------------------
 # A watcher whose only channel is ntfy, with no key of its own, shares the Space's small free
 # allowance with everyone, so on a busy day its alerts don't arrive. It's paused (paused_for
-# "ntfy_token") until its owner taps Connect ntfy, or adds Telegram or Discord (handlers.edit_watcher
+# "ntfy_token") until its owner saves it again (the page sets ntfy up then), or adds Telegram or Discord (handlers.edit_watcher
 # starts it again). Each topic is told once, by ntfy (with NTFY_NOTE_TOKEN when it's set), as soon
 # as ntfy takes the note (at most TELL_BATCH a minute).
 TELL_BATCH = 20
@@ -104,9 +104,8 @@ def pause_unreachable(tasks):
             task.update(status="Paused", paused_for="ntfy_token")
             task.pop("catchup", None)
             add_log(f"⏸ [{task.get('user_label') or 'Watcher'}] Paused: ntfy alone can't reach you reliably right now "
-                    "(its free service can't take every alert BookTick sends). Tap Edit on this watcher, tap Connect ntfy "
-                    "in the ntfy tab (one tap, free) or add Telegram, and save: it starts "
-                    "watching again.",
+                    "(its free service can't take every alert BookTick sends). Tap Resume on this watcher: "
+                    "BookTick sets up ntfy for you and it starts watching again.",
                     (task.get("owner"),))
             paused = True
     return paused
@@ -132,9 +131,8 @@ def tell_paused(tasks, now=None):
 
 
 NOTE_TITLE = "⏸ BookTick paused your watcher"
-NOTE_BODY = ("ntfy couldn't take all of BookTick's alerts, so yours might not reach you. To fix it: open BookTick, "
-             "tap Edit on your watcher, tap Connect ntfy in the ntfy tab (one tap, free), and save. It starts "
-             "watching again straight away.")
+NOTE_BODY = ("ntfy couldn't take all of BookTick's alerts, so yours might not reach you. To fix it, open BookTick "
+             "and tap Resume on your watcher. That's it: it starts watching again straight away.")
 
 
 def _tell(topic, ids):

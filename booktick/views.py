@@ -138,29 +138,10 @@ TELEGRAM_STEPS = (
     "<li>Tap <b>Send test alert</b> below and check it arrives.</li>"
     "</ol>"
 )
-NTFY_NOTE = callout(
-    "warn", "ntfy needs one tap first",
-    "To get alerts on ntfy, tap <b>Connect ntfy</b> below. It makes you a free ntfy account, so your alerts always "
-    "get through.",
-)
-# Under the ntfy topic: make (or sign in to) a free ntfy account and fill in its key, all in the
-# browser (static/ntfy_connect.js). These inputs aren't Gradio's: the password never reaches BookTick.
-NTFY_CONNECT = (
-    '<div class="bt-ntfy-connect">'
-    "<b>Connect ntfy</b>"
-    '<p class="bt-hint">Leave these empty and just tap the button: we make up a random username and password for '
-    "you. You never need them again, and BookTick doesn't keep them. (Have an ntfy account already? Type its "
-    "username and password.)</p>"
-    '<div class="bt-ntfy-row">'
-    '<input type="text" data-bt-ntfy-user placeholder="Username (optional)" autocomplete="username" autocapitalize="off" '
-    'spellcheck="false" aria-label="ntfy username">'
-    '<input type="password" data-bt-ntfy-pass placeholder="Password (optional)" autocomplete="new-password" '
-    'aria-label="ntfy password">'
-    '<button type="button" class="bt-ntfy-go" data-bt-ntfy-connect>Connect ntfy</button>'
-    "</div>"
-    '<p class="bt-ntfy-status" data-bt-ntfy-status aria-live="polite"></p>'
-    "</div>"
-)
+NTFY_NOTE = ('<p class="bt-hint">Just your topic: BookTick sets up a free ntfy account for you when you send a test or '
+             "save, so your alerts always get through.</p>")
+# A line static/ntfy_connect.js fills in while it sets ntfy up ("Setting up ntfy for you…").
+NTFY_CONNECT = '<p class="bt-ntfy-status" data-bt-ntfy-status aria-live="polite"></p>'
 
 
 def phone_tip_html(test_button_id, app="ntfy"):
@@ -749,6 +730,9 @@ def full_watcher_card(task_id, t, session):
     actions = []
     if status == "Active":
         actions.append(action_button("pause", task_id, "Pause", "pause", "primary", "Stop checking this watcher for now"))
+    elif status == "Paused" and t.get("paused_for") == "ntfy_token":  # one tap: static/ntfy_connect.js sets ntfy up
+        actions.append(f'<button type="button" class="bt-btn primary" data-bt-ntfy-resume="{esc(task_id)}" '
+                       f'title="Set up ntfy and start checking again">{icon("play")}<span>Resume</span></button>')
     elif status == "Paused":
         actions.append(action_button("pause", task_id, "Resume", "play", "primary", "Start checking again"))
     elif status == "Done":
@@ -769,9 +753,8 @@ def full_watcher_card(task_id, t, session):
     if status == "Paused" and t.get("paused_for") == "ntfy_token":  # catchup.pause_unreachable
         paused_note = callout(
             "warn", "Paused until ntfy can reach you",
-            "ntfy's free service couldn't take every alert BookTick sends, so yours might not arrive. Tap <b>Edit</b>, "
-            "tap Connect ntfy in the ntfy tab (one tap, free), or add Telegram, then "
-            "save: it starts watching again.")
+            "ntfy couldn't take every alert BookTick sends, so yours might not arrive. Tap <b>Resume</b>: BookTick "
+            "sets up a free ntfy account for you and it starts watching again.")
     return f"""
 <article class="bt-card" data-status="{esc(status)}" data-group="{group}">
   <div class="bt-card-head">
@@ -967,8 +950,10 @@ def watcher_row(task_id, t, session):
     # The cinema first (on a phone it's what's left), then its pill, then format and dates.
     line = f'<span class="bt-wrow-where">{esc(where)}</span>{pill}<span class="bt-wrow-sub">· {esc(sub)}</span>'
     sent = to_int(t.get("alert_count")) or 0
+    # Paused until ntfy is set up: open, so its note and one-tap Resume are right there.
+    opened = " open" if status == "Paused" and t.get("paused_for") == "ntfy_token" else ""
     return f"""
-<details class="bt-wrow" data-group="{group}">
+<details class="bt-wrow" data-group="{group}"{opened}>
   <summary>
     {poster_html(t.get("movie_filter"), "bt-wrow-poster")}
     <span class="bt-badge s-{tone}">{label}</span>

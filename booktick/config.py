@@ -21,7 +21,7 @@ PUBLIC_URL = (os.environ.get("PUBLIC_URL", "").strip()
               or (f"https://{os.environ['SPACE_HOST'].strip()}" if os.environ.get("SPACE_HOST") else "")).rstrip("/")
 # An ntfy.sh access token (tk_…) from your own ntfy account, used only for the one-time
 # "your watcher is paused" notes (catchup.tell_paused). Alerts never use it: each person's
-# alerts go out with their own free ntfy key (Connect ntfy). NTFY_TOKEN is read too.
+# alerts go out with their own free ntfy key (static/ntfy_connect.js). NTFY_TOKEN is read too.
 NTFY_NOTE_TOKEN = (os.environ.get("NTFY_NOTE_TOKEN", "") or os.environ.get("NTFY_TOKEN", "")).strip()
 
 # --- A note for everyone ------------------------------------------------------------
@@ -34,8 +34,7 @@ NOTICE = {
         "So many of you joined that BookTick's free setup couldn't keep up.",
         "Your watchers kept tracking tickets the whole time. But ntfy only takes so many alerts a day for free, "
         "and we went way past that, so a lot of ntfy alerts never reached you. Sorry!",
-        "Using ntfy? Your watcher is paused for now. Tap Edit on it, tap Connect ntfy in the ntfy tab (one tap, "
-        "free), and save. It starts watching again right away.",
+        "Using ntfy? Your watcher is paused for now. Just tap Resume on it: it starts watching again right away.",
     ],
     # District's posters (its CDN), beside the title
     "posters": [

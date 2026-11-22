@@ -112,15 +112,13 @@ with gr.Blocks(title=f"{APP_NAME} · Movie ticket alerts for District", theme=th
                         )
                         with gr.Tabs(elem_id="bt-channel-tabs"):
                             with gr.Tab("ntfy (easiest)"):
-                                gr.HTML(NTFY_NOTE, elem_classes="bt-root-html")
                                 gr.HTML('<p class="bt-hint">Install the free <b>ntfy</b> app, tap <b>+</b> and subscribe to a topic. Enter the same topic here.</p>')
                                 ntfy_topic_input = gr.Textbox(label="ntfy topic", placeholder="e.g. arun_tickets_982", max_lines=1,
                                                               elem_id="bt-ntfy")
-                                gr.HTML(NTFY_CONNECT, elem_classes="bt-root-html")
-                                ntfy_token_input = gr.Textbox(
-                                    label="ntfy key", type="password", max_lines=1, elem_id="bt-ntfy-token",
-                                    placeholder="Filled in when you connect",
-                                )
+                                gr.HTML(NTFY_NOTE + NTFY_CONNECT, elem_classes="bt-root-html")
+                                # Filled in by static/ntfy_connect.js: never shown, and never sent back to the page.
+                                ntfy_token_input = gr.Textbox(type="password", max_lines=1, elem_id="bt-ntfy-token",
+                                                              elem_classes="bt-hidden", show_label=False)
                                 gr.HTML(phone_tip_html("bt-test-btn"), elem_classes="bt-root-html")
                             with gr.Tab("Telegram"):
                                 gr.HTML(TELEGRAM_STEPS)
@@ -149,7 +147,8 @@ with gr.Blocks(title=f"{APP_NAME} · Movie ticket alerts for District", theme=th
                         with gr.Row(elem_classes="bt-cta-row"):
                             test_notify_btn = gr.Button("Send test alert", variant="secondary", scale=1, min_width=150,
                                                         elem_id="bt-test-btn")
-                            add_task_btn = gr.Button("Start watching", variant="primary", scale=2, min_width=180)
+                            add_task_btn = gr.Button("Start watching", variant="primary", scale=2, min_width=180,
+                                                     elem_id="bt-save-btn")
                         cancel_edit_btn = gr.Button("Cancel editing", variant="secondary", visible=False,
                                                     elem_id="bt-cancel-edit")
                         add_result_lbl = gr.HTML(elem_id="bt-add-result")

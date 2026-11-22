@@ -16,7 +16,7 @@ NTFY_ACCOUNT_URL = "https://ntfy.sh/v1/account"
 
 
 def ntfy_token_of(task=None):
-    """The ntfy key alerts go out with: the person's own (their free ntfy account, Connect ntfy).
+    """The ntfy key alerts go out with: the person's own (a free ntfy account the page made, ntfy_connect.js).
     Without one, ntfy.sh counts the alert against this Space's internet address, one small free
     allowance shared by everyone."""
     return str((task or {}).get("ntfy_token") or "").strip()

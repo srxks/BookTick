@@ -78,7 +78,7 @@ Then open **Settings → Admin**, enter the key and press **Unlock**. On the Spa
 
 Fill in one or more on the **New watcher** tab:
 
-1. **ntfy** (easiest): install the ntfy app, tap **+** and subscribe to a topic nobody would guess, like `arun_tickets_982`. Enter the same topic in BookTick, then tap **Connect ntfy**. That's required for ntfy: it makes a free ntfy account (a random username and password, or your own) and fills in its key, right in your browser. BookTick never sees the password, only the key, and each person's alerts use their own ntfy allowance. Watchers with ntfy alone and no key are paused until they connect
+1. **ntfy** (easiest): install the ntfy app, tap **+** and subscribe to a topic nobody would guess, like `arun_tickets_982`, and enter the same topic in BookTick. That's all: when you send a test or save, the page makes a free ntfy account (random username and password, never kept) and its key, so your alerts use your own ntfy allowance. Watchers with ntfy and no key are paused until they're saved again
 2. **Telegram**: send `/newbot` to [@BotFather](https://t.me/BotFather) and copy the token it replies with. Open your new bot and press **Start**, then press **Start** in [@userinfobot](https://t.me/userinfobot): the number it replies with is your chat ID
 3. **Discord**: in your server, **Edit channel → Integrations → Webhooks → New webhook**, then copy its URL
 

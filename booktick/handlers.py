@@ -52,7 +52,7 @@ def clean_channels(ntfy, tg_token, tg_chat, discord, ntfy_token=""):
     if ntfy and not re.fullmatch(r"[A-Za-z0-9_-]{1,64}", ntfy):
         return None, "ntfy topic names can only use letters, numbers, <code>-</code> and <code>_</code>."
     if ntfy_token and not re.fullmatch(r"tk_[A-Za-z0-9]{8,64}", ntfy_token):
-        return None, "That ntfy key doesn't look right. Tap <b>Connect ntfy</b> in the ntfy tab to fill it in."
+        return None, "ntfy wasn't set up properly. Reload the page and try again."
     if ntfy_token and not ntfy:
         return None, "Add the ntfy topic your phone is subscribed to, as well as the key."
     if bool(tg_token) != bool(tg_chat):
@@ -65,22 +65,25 @@ def clean_channels(ntfy, tg_token, tg_chat, discord, ntfy_token=""):
             "ntfy_token": ntfy_token}, None
 
 
-NTFY_ALONE = ("To use ntfy, tap <b>Connect ntfy</b> in the ntfy tab first. It's free and takes one tap. "
-              "(Or use Telegram or Discord instead.)")
+NTFY_ALONE = ("ntfy couldn't be set up from this page (the page sets it up when you save). Reload the page and "
+              "try again, or use Telegram or Discord instead.")
+_checked_keys = set()  # ntfy keys ntfy has said yes to: each is checked once, not on every save
 
 
 def ntfy_token_problem(channels):
-    """Why these channels won't do for a watcher: ntfy without the person's own key (Connect
-    ntfy), or a key ntfy doesn't accept. None if fine."""
+    """Why these channels won't do for a watcher: ntfy without the person's own key (the page
+    makes one, static/ntfy_connect.js), or a key ntfy doesn't accept. None if fine."""
     if channels.get("ntfy_topic") and not channels.get("ntfy_token"):
         return NTFY_ALONE
-    if channels.get("ntfy_token"):
+    key = channels.get("ntfy_token")
+    if key and key not in _checked_keys:
         try:
-            ntfy_account(channels["ntfy_token"])
+            ntfy_account(key)
+            _checked_keys.add(key)
         except ValueError:
-            return "ntfy didn't accept that key. Tap <b>Connect ntfy</b> in the ntfy tab again to get a new one."
+            return "ntfy didn't accept the key it gave. Reload the page and try again."
         except Exception:
-            return None  # ntfy didn't answer: the token's checked again by the test alert
+            return None  # ntfy didn't answer: it's checked again next time
     return None
 
 
@@ -89,10 +92,10 @@ def ntfy_account_note(token):
     try:
         info = ntfy_account(token)
     except ValueError:
-        return "ntfy didn't accept your key. Tap Connect ntfy again to get a new one."
+        return "ntfy didn't accept the key. Reload the page and try again."
     except Exception:
-        return "Couldn't check your ntfy key just now."
-    note = f"Signed in to ntfy as {info['user']}" if info.get("user") else "Your ntfy key works"
+        return "Couldn't check ntfy just now."
+    note = "ntfy is set up"
     if info.get("left") is not None and info.get("limit"):
         note += f" · {info['left']} of {info['limit']} alerts left today"
     return note + "."
@@ -447,7 +450,7 @@ def read_watcher_form(session, cinema_value, cin_url, movie_names, formats, slot
         return None, None, ("Where should we alert you?", error)
     problem = ntfy_token_problem(channels)
     if problem:
-        return None, None, ("Connect your free ntfy account", problem)
+        return None, None, ("ntfy isn't set up", problem)
     settings = dict(
         channels,
         scope="city" if city else "cinema",
@@ -799,8 +802,7 @@ def toggle_watcher(task):
         return False, ("This tracker has sent its report." if what == "tracker"
                        else "This watcher has finished. Re-arm it to start again.")
     if status == "Paused" and task.get("paused_for") == "ntfy_token" and ntfy_alone(task):
-        return False, ("Tap Edit and connect your free ntfy account in the ntfy tab (or add Telegram or Discord) first: "
-                       "it starts watching again when you save.")
+        return False, "Tap Resume on its card (it sets up ntfy for you), or Edit and save it."
     task["status"] = "Paused" if status == "Active" else "Active"
     task.pop("paused_for", None)
     paused = task["status"] == "Paused"
@@ -841,6 +843,33 @@ def set_seats_min(task, value):
     return True, text
 
 
+def resume_with_ntfy_key(session, task_id, key):
+    """Resume a watcher paused for ntfy (catchup.pause_unreachable) with the key its page just
+    made. Returns (ok, message)."""
+    channels, error = clean_channels("ntfy", "", "", "", key)
+    if error:
+        return False, "ntfy wasn't set up properly. Reload the page and try again."
+    problem = ntfy_token_problem(dict(channels, ntfy_topic="ntfy"))
+    if problem:
+        return False, re.sub(r"<[^>]+>", "", problem)
+    with tasks_lock:
+        task = state["tasks"].get(task_id)
+        if not access.can_manage(session, task) or tracker.is_tracker(task):
+            return False, "That watcher no longer exists."
+        if task.get("status") not in ("Active", "Paused"):
+            return False, "This watcher has finished. Re-arm it to start again."
+        task["ntfy_token"] = channels["ntfy_token"]
+        task["status"] = "Active"
+        for key_name in ("paused_for", "ntfy_told", "ntfy_telling"):
+            task.pop(key_name, None)
+        save_tasks()
+        name = watcher_title(task)
+        add_log(f"▶ [{task.get('user_label') or 'Watcher'}] ntfy set up, so the {name} watcher is watching again.",
+                (task.get("owner"),))
+    wake_engine.set()
+    return True, f"ntfy is set up. The {name} watcher is watching again."
+
+
 def run_watcher_action(payload, session):
     """Handles the buttons inside the HTML cards (they send 'action:watcher_id'; a choice made
     on a card, 'action-value:watcher_id')."""
@@ -855,6 +884,11 @@ def run_watcher_action(payload, session):
         session.get("sent", {}).clear()
         views = live_views(session)
         return (session,) + views[:2] + (engine_note_html(session), engine_button(), views[3])
+    if action == "ntfyresume":  # a paused card's Resume: its page made a free ntfy key (static/ntfy_connect.js)
+        toast(*resume_with_ntfy_key(session, task_id, value))
+        session.get("sent", {}).clear()
+        views = live_views(session)
+        return (session,) + views[:2] + (keep(), keep(), views[3])
     if action not in ("pause", "rearm", "delete", "test", "seats"):
         return (session, keep(), keep(), keep(), keep(), keep())
 

@@ -29,8 +29,8 @@ GUIDE_HTML = f"""
   <ul>
     <li><b>ntfy (easiest):</b> install the free ntfy app, tap <b>+</b> and subscribe to a topic, then enter the same
       topic in BookTick. Pick a name nobody would guess, like <code>arun_tickets_982</code>: anyone who knows it can read
-      your alerts. Then tap <b>Connect ntfy</b>: one tap makes you a free ntfy account, so your alerts always get
-      through. (BookTick doesn't keep its username or password.)</li>
+      your alerts. That's all: when you send a test or save, BookTick sets up a free ntfy account for you, so your
+      alerts always get through.</li>
     <li><b>Telegram:</b> in Telegram, message <b>@BotFather</b> with <code>/newbot</code>, give your bot a name and a
       username ending in <code>bot</code>, and copy the token it replies with. Open your new bot and press <b>Start</b>
       (a bot can only message you after that). Then press <b>Start</b> in <b>@userinfobot</b>: the number it replies
