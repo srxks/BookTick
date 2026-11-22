@@ -18,7 +18,7 @@ from .actions import new_token
 from .names import name_for
 from .alerts import describe_results, ntfy_account, ntfy_alone, sample_shows, send_task_notification
 from .config import (DEFAULT_CITY, DEFAULT_URL, MAX_ALERTS, MAX_CINEMA_DAYS, MAX_CINEMAS_PER_WATCHER, MAX_INTERVAL,
-                     MAX_RANGE_DAYS, NTFY_TOKEN,
+                     MAX_RANGE_DAYS,
                      MAX_TRACKED_SHOWS, MIN_INTERVAL,
                      PREVIEW_CACHE, SEATS_MIN_DEFAULT, SEATS_MIN_MAX, TIME_SLOTS, TRACK_DAYS_AHEAD)
 from .core import (add_log, date_label, dates_label, format_label, formats_label, json_list, log_lock, movie_list,
@@ -65,14 +65,14 @@ def clean_channels(ntfy, tg_token, tg_chat, discord, ntfy_token=""):
             "ntfy_token": ntfy_token}, None
 
 
-NTFY_ALONE = ("ntfy's free service can't take every alert BookTick sends, so ntfy alone may miss yours. In the ntfy "
-              "tab, tap <b>Connect ntfy</b> (just a username and password, free), or add Telegram or Discord.")
+NTFY_ALONE = ("To use ntfy, tap <b>Connect ntfy</b> in the ntfy tab first. It's free and takes one tap. "
+              "(Or use Telegram or Discord instead.)")
 
 
 def ntfy_token_problem(channels):
-    """Why these channels won't do for a watcher (ntfy alone, without a token, while the Space
-    has no ntfy account of its own), or what ntfy says is wrong with the token. None if fine."""
-    if ntfy_alone(channels) and not NTFY_TOKEN:
+    """Why these channels won't do for a watcher: ntfy without the person's own key (Connect
+    ntfy), or a key ntfy doesn't accept. None if fine."""
+    if channels.get("ntfy_topic") and not channels.get("ntfy_token"):
         return NTFY_ALONE
     if channels.get("ntfy_token"):
         try:
@@ -410,7 +410,7 @@ def test_user_notification(session, user_name, cinema_value, cin_url, ntfy_top, 
     details = describe_results(results)
     if channels.get("ntfy_token"):
         details += f" {ntfy_account_note(channels['ntfy_token'])}"
-    elif ntfy_alone(channels) and not NTFY_TOKEN:
+    elif channels.get("ntfy_topic") and not channels.get("ntfy_token"):
         details += " Connect your free ntfy account (ntfy tab) so alerts still reach you on busy days."
     if all(ok for _, ok, _ in results):
         return callout("ok", "Test alert sent. Check your phone.", esc(details))
@@ -798,7 +798,7 @@ def toggle_watcher(task):
     if status not in ("Active", "Paused"):
         return False, ("This tracker has sent its report." if what == "tracker"
                        else "This watcher has finished. Re-arm it to start again.")
-    if status == "Paused" and task.get("paused_for") == "ntfy_token" and ntfy_alone(task) and not NTFY_TOKEN:
+    if status == "Paused" and task.get("paused_for") == "ntfy_token" and ntfy_alone(task):
         return False, ("Tap Edit and connect your free ntfy account in the ntfy tab (or add Telegram or Discord) first: "
                        "it starts watching again when you save.")
     task["status"] = "Paused" if status == "Active" else "Active"

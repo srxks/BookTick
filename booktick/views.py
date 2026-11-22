@@ -139,22 +139,22 @@ TELEGRAM_STEPS = (
     "</ol>"
 )
 NTFY_NOTE = callout(
-    "warn", "ntfy needs your own free account now",
-    "ntfy's free service only takes so many alerts a day from BookTick, shared by everyone. With your own free "
-    "ntfy account, your alerts use your own allowance instead. Connect it below: it takes a minute.",
+    "warn", "ntfy needs one tap first",
+    "To get alerts on ntfy, tap <b>Connect ntfy</b> below. It makes you a free ntfy account, so your alerts always "
+    "get through.",
 )
 # Under the ntfy topic: make (or sign in to) a free ntfy account and fill in its key, all in the
 # browser (static/ntfy_connect.js). These inputs aren't Gradio's: the password never reaches BookTick.
 NTFY_CONNECT = (
     '<div class="bt-ntfy-connect">'
-    "<b>Connect your free ntfy account</b>"
-    '<p class="bt-hint">New to it? Just pick a username and password: we make the account for you. Already have '
-    "one? Use its username and password. They go straight from your browser to ntfy; BookTick only keeps the key "
-    "ntfy gives back.</p>"
+    "<b>Connect ntfy</b>"
+    '<p class="bt-hint">Leave these empty and just tap the button: we make up a random username and password for '
+    "you. You never need them again, and BookTick doesn't keep them. (Have an ntfy account already? Type its "
+    "username and password.)</p>"
     '<div class="bt-ntfy-row">'
-    '<input type="text" data-bt-ntfy-user placeholder="ntfy username" autocomplete="username" autocapitalize="off" '
+    '<input type="text" data-bt-ntfy-user placeholder="Username (optional)" autocomplete="username" autocapitalize="off" '
     'spellcheck="false" aria-label="ntfy username">'
-    '<input type="password" data-bt-ntfy-pass placeholder="Password" autocomplete="new-password" '
+    '<input type="password" data-bt-ntfy-pass placeholder="Password (optional)" autocomplete="new-password" '
     'aria-label="ntfy password">'
     '<button type="button" class="bt-ntfy-go" data-bt-ntfy-connect>Connect ntfy</button>'
     "</div>"
@@ -770,7 +770,7 @@ def full_watcher_card(task_id, t, session):
         paused_note = callout(
             "warn", "Paused until ntfy can reach you",
             "ntfy's free service couldn't take every alert BookTick sends, so yours might not arrive. Tap <b>Edit</b>, "
-            "connect your free ntfy account in the ntfy tab (just a username and password), or add Telegram, then "
+            "tap Connect ntfy in the ntfy tab (one tap, free), or add Telegram, then "
             "save: it starts watching again.")
     return f"""
 <article class="bt-card" data-status="{esc(status)}" data-group="{group}">

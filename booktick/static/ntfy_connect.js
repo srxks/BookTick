@@ -24,9 +24,13 @@
     const passEl = box.querySelector("[data-bt-ntfy-pass]");
     const status = box.querySelector("[data-bt-ntfy-status]");
     const say = (text, tone) => { status.textContent = text; status.dataset.tone = tone || ""; };
-    const user = userEl.value.trim();
-    const pass = passEl.value;
-    if (!user || !pass) return say("Pick a username and a password for your free ntfy account.", "err");
+    // Left empty: a random username and password. Nobody needs them again: the key is what counts.
+    const random = (n) => Array.from(crypto.getRandomValues(new Uint8Array(n)),
+                                     (b) => "abcdefghijkmnpqrstuvwxyz23456789"[b % 32]).join("");
+    const picked = Boolean(userEl.value.trim());
+    const user = userEl.value.trim() || "booktick-" + random(10);
+    const pass = passEl.value || random(24);
+    if (picked && !passEl.value) return say("Add the password for that ntfy account too.", "err");
     if (!/^[A-Za-z0-9._@+-]{3,64}$/.test(user)) {
       return say("Usernames can use letters, numbers and . _ - (3 or more).", "err");
     }
@@ -46,7 +50,8 @@
           body: JSON.stringify({ username: user, password: pass }),
         });
         if (signup.status === 409) {
-          return say("That username is taken. If it's yours, check the password; if not, pick another.", "err");
+          return say(picked ? "That username is taken. If it's yours, check the password; or leave both empty."
+                            : "Please tap Connect ntfy again.", "err");
         }
         if (!signup.ok) return say(await why(signup), "err");
         made = true;
@@ -61,8 +66,7 @@
         field.dispatchEvent(new Event("input", { bubbles: true }));  // tells Gradio the value changed
       }
       passEl.value = "";
-      say(`✓ ${made ? "Made your free ntfy account" : "Signed in to ntfy"} as ${user}, and your key is filled in. ` +
-          "Tap Send test alert, then save.", "ok");
+      say(`✓ Connected${made ? "" : " to your ntfy account"}. Now tap Send test alert, then save.`, "ok");
     } catch (e) {
       say("Couldn't reach ntfy just now. Check your connection and try again.", "err");
     } finally {

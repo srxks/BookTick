@@ -7,7 +7,7 @@ from urllib.parse import urlparse
 import requests
 
 from .actions import action_url
-from .config import APP_NAME, BRAND_DISCORD_COLOR, NTFY_TOKEN
+from .config import APP_NAME, BRAND_DISCORD_COLOR, NTFY_NOTE_TOKEN
 from .core import fmt_clock, fmt_price, fmt_when, now_ist, plural, redact, seats_text, shorten, task_cinemas
 from .district import city_label, query_url, short_cinema_name
 
@@ -16,10 +16,10 @@ NTFY_ACCOUNT_URL = "https://ntfy.sh/v1/account"
 
 
 def ntfy_token_of(task=None):
-    """The ntfy token alerts go out with: the person's own (their free ntfy account), else the
-    Space's (NTFY_TOKEN), else none. Without one, ntfy.sh counts every alert from this Space's
-    internet address against one small free allowance, shared by everyone."""
-    return str((task or {}).get("ntfy_token") or "").strip() or NTFY_TOKEN
+    """The ntfy key alerts go out with: the person's own (their free ntfy account, Connect ntfy).
+    Without one, ntfy.sh counts the alert against this Space's internet address, one small free
+    allowance shared by everyone."""
+    return str((task or {}).get("ntfy_token") or "").strip()
 
 
 def ntfy_headers(task=None):
@@ -48,12 +48,13 @@ def ntfy_account(token, timeout=8):
 
 
 def send_ntfy_notice(topic, title, message, click=None):
-    """A plain note to an ntfy topic (not about shows), on the Space's allowance. [(channel, ok, detail)]."""
+    """A plain note to an ntfy topic (not about shows), with NTFY_NOTE_TOKEN when set. [(channel, ok, detail)]."""
     payload = {"topic": topic, "title": title, "message": message, "priority": 4, "tags": ["warning"]}
     if click:
         payload["click"] = click
     try:
-        res = requests.post("https://ntfy.sh", json=payload, headers=ntfy_headers(), timeout=10)
+        headers = {"Authorization": f"Bearer {NTFY_NOTE_TOKEN}"} if NTFY_NOTE_TOKEN else None
+        res = requests.post("https://ntfy.sh", json=payload, headers=headers, timeout=10)
         return [("ntfy", res.ok, "sent" if res.ok else response_error(res))]
     except Exception as e:
         return [("ntfy", False, str(e))]

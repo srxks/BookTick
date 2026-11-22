@@ -1,6 +1,6 @@
 """Alerts ntfy turned away, sent again once it takes them.
 
-ntfy.sh gives each internet address (or, with NTFY_TOKEN, each account) a daily allowance and
+ntfy.sh gives each internet address (or, with a key, each account) a daily allowance and
 answers HTTP 429 once it's used up. Every BookTick user's ntfy alert comes from this Space,
 so on a busy day the free allowance runs out and alerts stop reaching phones. A watcher whose
 ntfy alert was turned away is marked owed (ntfy_owed). From the engine's housekeeping, once a
@@ -84,11 +84,11 @@ def log_time(task):
 # ---------------------------------------------------------------------------
 # Watchers ntfy alone can't be trusted to reach
 # ---------------------------------------------------------------------------
-# A watcher whose only channel is ntfy, with no token of its own, shares the Space's small free
-# allowance with everyone, so on a busy day its alerts don't arrive. Unless the Space has an ntfy
-# account (NTFY_TOKEN), it's paused (paused_for "ntfy_token") until its owner adds their own free
-# ntfy token, or Telegram or Discord (handlers.edit_watcher starts it again). Each topic is told
-# once, by ntfy, as soon as ntfy takes the note (at most TELL_BATCH a minute).
+# A watcher whose only channel is ntfy, with no key of its own, shares the Space's small free
+# allowance with everyone, so on a busy day its alerts don't arrive. It's paused (paused_for
+# "ntfy_token") until its owner taps Connect ntfy, or adds Telegram or Discord (handlers.edit_watcher
+# starts it again). Each topic is told once, by ntfy (with NTFY_NOTE_TOKEN when it's set), as soon
+# as ntfy takes the note (at most TELL_BATCH a minute).
 TELL_BATCH = 20
 TELL_RETRY = 600
 
@@ -97,10 +97,7 @@ def pause_unreachable(tasks):
     """Pause the watchers ntfy alone can't be trusted to reach. Call with tasks_lock held.
     Returns True if any was paused."""
     from .alerts import ntfy_alone
-    from .config import NTFY_TOKEN
 
-    if NTFY_TOKEN:
-        return False
     paused = False
     for task in tasks.values():
         if task.get("kind") != "tracker" and task.get("status") == "Active" and ntfy_alone(task):
@@ -108,7 +105,7 @@ def pause_unreachable(tasks):
             task.pop("catchup", None)
             add_log(f"⏸ [{task.get('user_label') or 'Watcher'}] Paused: ntfy alone can't reach you reliably right now "
                     "(its free service can't take every alert BookTick sends). Tap Edit on this watcher, tap Connect ntfy "
-                    "in the ntfy tab (just a username and password, free) or add Telegram, and save: it starts "
+                    "in the ntfy tab (one tap, free) or add Telegram, and save: it starts "
                     "watching again.",
                     (task.get("owner"),))
             paused = True
@@ -135,9 +132,9 @@ def tell_paused(tasks, now=None):
 
 
 NOTE_TITLE = "⏸ BookTick paused your watcher"
-NOTE_BODY = ("So many people joined that ntfy's free service couldn't take all of BookTick's alerts, so yours might "
-             "not reach you. Tap Edit on your watcher, then Connect ntfy in the ntfy tab (just pick a username and "
-             "password, it's free) or add Telegram, and save. It starts watching again straight away.")
+NOTE_BODY = ("ntfy couldn't take all of BookTick's alerts, so yours might not reach you. To fix it: open BookTick, "
+             "tap Edit on your watcher, tap Connect ntfy in the ntfy tab (one tap, free), and save. It starts "
+             "watching again straight away.")
 
 
 def _tell(topic, ids):
