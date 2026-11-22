@@ -60,6 +60,26 @@ def health():
     return {"waiting": waiting, "recent": len(recent), "opened": opened, "struggling": struggling}
 
 
+_diagnosed = {"at": 0.0}
+
+
+def diagnose(page, seen, error):
+    """A seat page whose seat data never came: print what the page did get, at most every 5 minutes
+    (the Space's log), so a refusal, a challenge page or a slow page can be told apart."""
+    if time.time() - _diagnosed["at"] < 300:
+        return
+    _diagnosed["at"] = time.time()
+    try:
+        title = page.title()
+        text = page.evaluate("() => (document.body && document.body.innerText || '').slice(0, 300)")
+        where = page.url
+    except Exception as e:
+        title, text, where = f"(couldn't read the page: {e})", "", ""
+    calls = "; ".join(f"{status} {method} {u.split('?')[0][-70:]}" for status, method, u in seen[-15:])
+    print(f"SEAT PAGE DIAGNOSIS: {shorten(error, 120)} | url={where[:120]} | title={title[:100]!r} | "
+          f"text={' '.join(text.split())[:300]!r} | district responses ({len(seen)}): {calls}", flush=True)
+
+
 def struggling():
     return enabled() and health()["struggling"]
 
@@ -156,12 +176,16 @@ class Browser:
                 return r.continue_()
             context.route("**/*", route)
             page = context.new_page()
+            seen = []  # District's answers on the way, for diagnose() when the seat data never comes
+            page.on("response", lambda r: seen.append((r.status, r.request.method, r.url))
+                    if "district.in" in r.url and "/_next/static/" not in r.url else None)
             try:
                 with page.expect_response(lambda r: "/select-seat" in r.url and r.request.method == "POST",
                                           timeout=30000) as info:
                     page.goto(url, wait_until="commit", timeout=30000)
-            except Exception:
+            except Exception as e:
                 note_read(False)
+                diagnose(page, seen, e)
                 raise
             note_read(True)
             try:
