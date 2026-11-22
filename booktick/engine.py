@@ -228,7 +228,7 @@ def check_task(task, page, date, place, shows, send=True):
                       f"⏳ {day}{plural(held[1], 'show')} listed, but District isn't taking bookings yet")
         set_result(task, page, result, where, main=entry is None or not city)
 
-        max_alerts = max(1, min(MAX_ALERTS, to_int(task.get("max_alerts")) or 5))
+        max_alerts = max(1, min(MAX_ALERTS, to_int(task.get("max_alerts")) or MAX_ALERTS))
         # Which of its own cinemas have seats now (a city's listings aren't one of them). Each one
         # that opens after the first gets its own alert: on a watcher with several cinemas, or a
         # city-wide watcher that also follows a few.
@@ -352,6 +352,7 @@ def check_task(task, page, date, place, shows, send=True):
         if event is None and task.get("catchup") and phase == "open" and open_now:
             event, alert_shows = "catchup", open_now  # an alert ntfy turned away, sent again (catchup.py)
             task.pop("catchup", None)
+            task["reminders_left"] = 0  # one is enough: no reminders after it
 
         current = seat_counts(matched)
         if base is None or settling or event in ("opened", "reopened", "also_open", "closed", "cinema_closed",

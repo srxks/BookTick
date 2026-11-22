@@ -70,7 +70,7 @@ def merge(copies):
             found = next((channel(t, name) for t in others if channel(t, name)), None)
             if found:
                 kept.update(zip(keys, found))
-    kept["max_alerts"] = min(MAX_ALERTS, max(to_int(t.get("max_alerts")) or 5 for t in copies))
+    kept["max_alerts"] = min(MAX_ALERTS, max(to_int(t.get("max_alerts")) or MAX_ALERTS for t in copies))
     kept["seats_min"] = min(seats_min(t) for t in copies)
     kept["alert_count"] = max(to_int(t.get("alert_count")) or 0 for t in copies)
     if any(t.get("status") == "Active" for t in copies):

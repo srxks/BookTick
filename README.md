@@ -84,6 +84,8 @@ Fill in one or more on the **New watcher** tab:
 
 ntfy.sh limits how many messages it takes from one internet address a day (about 250 on its free tier), and every user's ntfy alert comes from the Space's address. For more, create an account on [ntfy.sh](https://ntfy.sh), make an access token (`tk_…`) and add it as the `NTFY_TOKEN` secret: alerts then count against that account's allowance, which ntfy's paid plans raise. Alerts ntfy turns away are sent again, once per watcher, as soon as it takes them, if bookings are still open.
 
+Each watcher gets at most 3 alerts when bookings open (the first, then reminders). Set the `MAX_ALERTS` variable on the Space (1 to 20) to change that; watchers saved with more are brought down to it.
+
 ### 5. Deploy to Hugging Face Spaces
 
 Every push to `main` that changes `app.py`, `booktick/`, `requirements.txt` or `README.md` syncs them to the Space through [.github/workflows/hf-sync.yml](.github/workflows/hf-sync.yml).

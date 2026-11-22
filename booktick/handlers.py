@@ -407,7 +407,7 @@ def read_watcher_form(session, cinema_value, cin_url, movie_names, formats, slot
         target_date_to=dates[1],
         formats=picked_formats(formats),
         time_slots=[s for s in (slots or []) if s in dict(SLOT_CHOICES).values()],
-        max_alerts=max(1, min(MAX_ALERTS, to_int(max_alerts_val) or 5)),
+        max_alerts=max(1, min(MAX_ALERTS, to_int(max_alerts_val) or MAX_ALERTS)),
         seats_min=seats_min_choice(seats_min_val),
     )
     return settings, movies, None
@@ -552,7 +552,7 @@ def watcher_form_values(task, fallback_city):
         "formats_value": json.dumps(task_formats(task)),
         "slots": [s for s in (task.get("time_slots") or []) if s in dict(SLOT_CHOICES).values()],
         "date": start if start >= end else f"{start}..{end}",
-        "max_alerts": max(1, min(MAX_ALERTS, to_int(task.get("max_alerts")) or 5)),
+        "max_alerts": max(1, min(MAX_ALERTS, to_int(task.get("max_alerts")) or MAX_ALERTS)),
         "seats_min": seats_min(task),
         "name": task.get("user_label") or "",
         "ntfy": task.get("ntfy_topic") or "", "tg_token": SAVED if token else "",

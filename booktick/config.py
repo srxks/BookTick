@@ -34,7 +34,19 @@ DORMANT_RECHECK = 180        # …and a page for a date it doesn't list is still
 MAX_BACKOFF = 600            # longest wait before retrying a page that keeps failing (seconds)
 MAX_BLOCK_BACKOFF = 1800     # longest pause for everyone when District turns requests away
 MAX_RANGE_DAYS = 7           # longest date range one watcher can cover
-MAX_ALERTS = 5               # most "bookings open" alerts (the first, then reminders) a watcher can ask for
+
+
+def env_int(name, default, low, high):
+    """A whole number from an environment variable (a Space variable), kept between low and high."""
+    try:
+        return max(low, min(high, int(os.environ.get(name, "").strip())))
+    except ValueError:
+        return default
+
+
+# Most "bookings open" alerts (the first, then reminders) a watcher can ask for. The MAX_ALERTS
+# variable on the Space sets it; watchers saved with more are brought down to it.
+MAX_ALERTS = env_int("MAX_ALERTS", 3, 1, 20)
 KEEP_FINISHED_DAYS = 7       # finished watchers are removed this many days after their last date
 SEATS_MIN_DEFAULT = 5        # seats a show must get back (from sold out too) for a "seats released" alert…
 SEATS_MIN_SAVED = 1          # watchers saved before there was a choice keep alerting for any seat
