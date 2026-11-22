@@ -1,24 +1,27 @@
-// config.NOTICE: a note that slides in at the top of the page when it opens and hides itself
-// after a few seconds. Hovering or touching it keeps it up; the × closes it.
+// config.NOTICE: a popup in the middle of the page, over a blurred background, when the page
+// opens. It closes by itself after a few seconds; hovering or touching it keeps it open, and
+// ×, a tap outside it or Esc closes it straight away.
 (() => {
   const note = window.BT_NOTICE;
   if (!note || !note.body) return;
-  const show = () => {
+
+  const card = () => {
     const box = document.createElement("div");
     box.className = "bt-notice";
-    box.setAttribute("role", "status");
-    box.setAttribute("aria-live", "polite");
+    box.setAttribute("role", "dialog");
+    box.setAttribute("aria-modal", "true");
+    box.setAttribute("aria-labelledby", "bt-notice-title");
     box.innerHTML = '<button type="button" class="bt-notice-x" aria-label="Close">×</button>' +
-      '<b class="bt-notice-title"></b><p class="bt-notice-body"></p>';
+      '<b class="bt-notice-title" id="bt-notice-title"></b><p class="bt-notice-body"></p>';
     box.querySelector(".bt-notice-title").textContent = note.title || "";
     box.querySelector(".bt-notice-body").textContent = note.body;
     if (note.link && /^https:\/\//.test(note.link.url || "")) {
-      // A card: the movies' posters, a line about the channel, and its link.
-      const card = document.createElement("a");
-      card.className = "bt-notice-card";
-      card.href = note.link.url;
-      card.target = "_blank";
-      card.rel = "noopener noreferrer";
+      // The movies' posters, a line about the channel, and its link.
+      const link = document.createElement("a");
+      link.className = "bt-notice-card";
+      link.href = note.link.url;
+      link.target = "_blank";
+      link.rel = "noopener noreferrer";
       const posters = document.createElement("span");
       posters.className = "bt-notice-posters";
       (note.link.posters || []).forEach(([title, src]) => {
@@ -26,9 +29,8 @@
         const img = document.createElement("img");
         img.src = src;
         img.alt = title;
-        img.width = 40;
-        img.height = 58;
-        img.loading = "eager";
+        img.width = 44;
+        img.height = 64;
         img.onerror = () => img.remove();
         posters.appendChild(img);
       });
@@ -39,29 +41,44 @@
       const go = document.createElement("b");
       go.textContent = (note.link.text || note.link.url) + " →";
       text.append(lead, go);
-      card.append(posters, text);
-      box.appendChild(card);
+      link.append(posters, text);
+      box.appendChild(link);
     }
-    document.body.appendChild(box);
-    requestAnimationFrame(() => requestAnimationFrame(() => box.classList.add("on")));
+    return box;
+  };
+
+  const show = () => {
+    const shade = document.createElement("div");
+    shade.className = "bt-notice-shade";
+    const box = card();
+    shade.appendChild(box);
+    document.body.appendChild(shade);
+    const before = document.activeElement;
+    requestAnimationFrame(() => requestAnimationFrame(() => shade.classList.add("on")));
 
     let held = false;
     let timer = null;
-    const hide = () => {
+    const close = () => {
       clearTimeout(timer);
-      box.classList.remove("on");
-      setTimeout(() => box.remove(), 400);
+      document.removeEventListener("keydown", onKey);
+      shade.classList.remove("on");
+      setTimeout(() => shade.remove(), 350);
+      if (before && before.focus) before.focus();
     };
-    const hideIn = (ms) => {
+    const closeIn = (ms) => {
       clearTimeout(timer);
-      timer = setTimeout(() => { if (!held) hide(); }, ms);
+      timer = setTimeout(() => { if (!held) close(); }, ms);
     };
+    const onKey = (e) => { if (e.key === "Escape") close(); };
+    document.addEventListener("keydown", onKey);
+    shade.addEventListener("click", (e) => { if (e.target === shade) close(); });  // a tap outside the card
     box.addEventListener("mouseenter", () => { held = true; clearTimeout(timer); });
-    box.addEventListener("mouseleave", () => { held = false; hideIn(1500); });
+    box.addEventListener("mouseleave", () => { held = false; closeIn(1500); });
     box.addEventListener("touchstart", () => { held = true; clearTimeout(timer); }, { passive: true });
-    box.addEventListener("touchend", () => { held = false; hideIn(5000); }, { passive: true });
-    box.querySelector(".bt-notice-x").addEventListener("click", hide);
-    hideIn((note.seconds || 3) * 1000);
+    box.addEventListener("touchend", () => { held = false; closeIn(5000); }, { passive: true });
+    box.querySelector(".bt-notice-x").addEventListener("click", close);
+    box.querySelector(".bt-notice-x").focus({ preventScroll: true });
+    closeIn((note.seconds || 3) * 1000);
   };
   const start = () => setTimeout(show, 700);  // once the page has started drawing
   if (document.body) start(); else document.addEventListener("DOMContentLoaded", start);
