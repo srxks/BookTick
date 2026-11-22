@@ -1220,6 +1220,13 @@ def engine_note_html(session):
                                f"{h['inflight']} loading · {h['failing']} failing"),
             ("Checks", f"{state['check_count']} since the last restart")]
     rows += your_ntfy_rows(session) + catchup.ntfy_status_rows()  # yours, BookTick's, and the last note
+    if seatmap.enabled():
+        sh = seatmap.health()
+        reader = f"{sh['waiting']} waiting · " + (f"{sh['opened']} of the last {sh['recent']} seat pages opened"
+                                                 if sh["recent"] else "no seat pages opened lately")
+        if sh["struggling"]:
+            reader += " · struggling: openings alert without the seat page check"
+        rows.append(("Seat reader", reader))
     grid = "".join(f"<div><dt>{k}</dt><dd>{esc(v)}</dd></div>" for k, v in rows)
     on = state.get("seatmaps")
     grid += (f'<div><dt>Seat maps after alerts</dt><dd>{"On" if on else "Off"} · <button type="button" class="bt-link" '

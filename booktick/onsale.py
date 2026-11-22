@@ -60,7 +60,8 @@ def current(entry, shows, now):
         return state if age < UNKNOWN_FOR else None
     if state == "asking":
         return state if age < ASKING_FOR else None
-    return state if age < NO_FOR and not moved(entry, shows) else None
+    hold = UNKNOWN_FOR if entry.get("why") == DIDNT_LOAD else NO_FOR  # a page that didn't load: less often
+    return state if age < hold and not moved(entry, shows) else None
 
 
 def verdict(shows, date, page, check_again):
@@ -69,6 +70,9 @@ def verdict(shows, date, page, check_again):
     while it finds out, or ("no", District's words) when none does. `check_again(pages)` runs
     when an answer comes, so the pages that asked are checked again straight away."""
     if not seatmap.enabled():
+        return "yes", ""
+    if seatmap.struggling():  # BookTick's own seat reader in trouble: holding alerts would hold them all
+        note_struggling()
         return "yes", ""
     by_cinema = {}
     for s in sorted(shows, key=lambda s: s["start"].timestamp() if s.get("start") else float("inf")):
@@ -96,6 +100,19 @@ def verdict(shows, date, page, check_again):
     if asking or ask:
         return "asking", ""
     return "no", next((w for w in refused if w), "")
+
+
+_struggle_said = {"at": 0.0}
+
+
+def note_struggling():
+    """Say in the log (at most every 10 minutes) why openings aren't being checked."""
+    if time.time() - _struggle_said["at"] < 600:
+        return
+    _struggle_said["at"] = time.time()
+    h = seatmap.health()
+    add_log(f"⚠️ BookTick's seat reader is struggling ({h['waiting']} waiting, {h['opened']} of the last {h['recent']} "
+            "seat pages opened), so bookings opening alert without the seat page check until it recovers.", owners=())
 
 
 def show_label(show):

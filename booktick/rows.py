@@ -240,7 +240,7 @@ def screens_preview(cinema_id, found, timeout=90):
         if read_layout(tries.pop(0)["url"], then, priority=1):
             waits.append((entry, done))
         else:
-            entry["error"] = "the seat reader is busy, try again in a minute"
+            entry["error"] = f"BookTick's seat reader is busy ({seatmap.waiting()} waiting). Try again in a few minutes"
     deadline = time.time() + timeout
     for entry, done in waits:
         if not done.wait(max(0.0, deadline - time.time())):

@@ -7,6 +7,7 @@ draws BookTick's own picture of it. It runs when bookings open or reopen, and fo
 trackers when a show's seat count moves, never on every check. One browser is kept running
 so each snapshot costs only the page load, and alert snapshots always go first.
 """
+import collections
 import html
 import itertools
 import os
@@ -36,6 +37,29 @@ _jobs = queue.PriorityQueue(maxsize=80)  # (priority, order, job): alerts 0, sea
 _order = itertools.count()
 _worker = None
 _worker_lock = threading.Lock()
+_reads = collections.deque(maxlen=12)  # (when, opened): the latest seat pages, and whether District answered
+STRUGGLING_QUEUE = 40      # this many reads waiting means the reader can't keep up
+HEALTH_WINDOW = 900        # reads this recent say how the reader is doing
+
+
+def note_read(opened):
+    _reads.append((time.time(), opened))
+
+
+def health():
+    """{"waiting", "recent", "opened", "struggling"}: how the seat reader is doing. Struggling is
+    trouble on BookTick's side, not one page's: its queue backed up, or nearly every recent
+    seat page not answering at all."""
+    now = time.time()
+    recent = [opened for at, opened in list(_reads) if now - at <= HEALTH_WINDOW]
+    opened = sum(1 for o in recent if o)
+    waiting = _jobs.qsize()
+    struggling = waiting >= STRUGGLING_QUEUE or (len(recent) >= 4 and opened <= len(recent) // 4)
+    return {"waiting": waiting, "recent": len(recent), "opened": opened, "struggling": struggling}
+
+
+def struggling():
+    return enabled() and health()["struggling"]
 
 
 # ---------------------------------------------------------------------------
@@ -130,9 +154,14 @@ class Browser:
                 return r.continue_()
             context.route("**/*", route)
             page = context.new_page()
-            with page.expect_response(lambda r: "/select-seat" in r.url and r.request.method == "POST",
-                                      timeout=30000) as info:
-                page.goto(url, wait_until="commit", timeout=30000)
+            try:
+                with page.expect_response(lambda r: "/select-seat" in r.url and r.request.method == "POST",
+                                          timeout=30000) as info:
+                    page.goto(url, wait_until="commit", timeout=30000)
+            except Exception:
+                note_read(False)
+                raise
+            note_read(True)
             try:
                 return info.value.status, info.value.json()
             except Exception:
