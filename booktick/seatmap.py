@@ -5,7 +5,9 @@ aren't in any page BookTick can fetch directly. A browser on the server opens th
 as a guest (no login), takes the seat data from District's own request as it arrives, and
 draws BookTick's own picture of it. It runs when bookings open or reopen, and for seat
 trackers when a show's seat count moves, never on every check. One browser is kept running
-so each snapshot costs only the page load, and alert snapshots always go first.
+so each snapshot costs only the page load, and alert snapshots always go first. SEAT_READERS browsers
+take the queue side by side (each its own thread and browser), so one slow page doesn't hold up
+the rest.
 """
 import collections
 import html
@@ -17,7 +19,7 @@ import secrets
 import threading
 import time
 
-from .config import PUBLIC_URL
+from .config import PUBLIC_URL, SEAT_READERS
 from .core import add_log, shorten
 
 BROWSER_PATHS = [
@@ -35,7 +37,7 @@ _images = {}               # image id -> {"png", "expires", "show", "free", "tot
 _images_lock = threading.Lock()
 _jobs = queue.PriorityQueue(maxsize=80)  # (priority, order, job): alerts 0, seat trackers 5
 _order = itertools.count()
-_worker = None
+_workers = []             # the reader threads, each with its own browser (SEAT_READERS of them)
 _worker_lock = threading.Lock()
 _reads = collections.deque(maxlen=12)  # (when, opened): the latest seat pages, and whether District answered
 STRUGGLING_QUEUE = 40      # this many reads waiting means the reader can't keep up
@@ -332,13 +334,14 @@ def work():
 
 def submit(priority, job):
     """Queue `job(browser)` for the worker. Never blocks; False if it couldn't be queued."""
-    global _worker
     if not enabled():
         return False
     with _worker_lock:
-        if _worker is None or not _worker.is_alive():
-            _worker = threading.Thread(target=work, daemon=True, name="booktick-seatmap")
-            _worker.start()
+        _workers[:] = [w for w in _workers if w.is_alive()]
+        while len(_workers) < SEAT_READERS:  # side by side, so one slow page doesn't hold up the rest
+            worker = threading.Thread(target=work, daemon=True, name=f"booktick-seatmap-{len(_workers) + 1}")
+            worker.start()
+            _workers.append(worker)
     try:
         _jobs.put_nowait((priority, next(_order), job))
         return True

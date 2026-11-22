@@ -759,7 +759,12 @@ def page_failed(page, job, err):
         fails = _pages.get(page, {}).get("fails", 0) + 1
         _pages[page] = {"next": now + min(state["interval_sec"] * 2 ** fails, MAX_BACKOFF), "fails": fails}
         status = blocked_status(err)
-        if status:
+        if status and now < _block["until"]:
+            status = None  # already pausing: the other pages that were loading when District said no
+        elif status:
+            # One strike per time District says no: the pages loading side by side when it does all
+            # come back turned away together, and they're one refusal, not several. The pause
+            # doubles only when District still says no after it.
             _block["strikes"] += 1
             wait = min(60 * 2 ** (_block["strikes"] - 1), MAX_BLOCK_BACKOFF)
             _block["until"] = now + wait

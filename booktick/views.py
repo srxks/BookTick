@@ -7,7 +7,7 @@ import traceback
 from collections import Counter
 from datetime import datetime, timedelta
 
-from . import access, catchup, district, engine, release, seatmap, tracker, traffic
+from . import access, catchup, district, engine, release, seatmap, tracker, traffic, usage
 from .alerts import cinema_short
 from .rows import row_key, summary as rows_summary
 from .config import (ADMIN_KEY, APP_NAME, APP_TAGLINE, AUTHOR_NAME, DATABASE_URL, GITHUB_AVATAR, GITHUB_URL,
@@ -1220,6 +1220,7 @@ def engine_note_html(session):
                                f"{h['inflight']} loading · {h['failing']} failing"),
             ("Checks", f"{state['check_count']} since the last restart")]
     rows += your_ntfy_rows(session) + catchup.ntfy_status_rows()  # yours, BookTick's, and the last note
+    rows += usage.describe(usage.snapshot())  # memory and CPU: BookTick's, and the machine's
     if seatmap.enabled():
         sh = seatmap.health()
         reader = f"{sh['waiting']} waiting · " + (f"{sh['opened']} of the last {sh['recent']} seat pages opened"

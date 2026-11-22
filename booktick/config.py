@@ -91,6 +91,9 @@ MAX_SEATMAPS = 8             # seat maps sent when bookings open: one per matchi
 # Seat maps after an alert: off unless the SEATMAPS variable on the Space is "on" (the admin can
 # also switch them on or off in Settings, until the next restart).
 SEATMAPS = os.environ.get("SEATMAPS", "").strip().lower() in ("1", "on", "true", "yes")
+# Browsers reading District's seat pages side by side (on-sale checks, rows, trackers, seat maps):
+# about 250 MB of memory each. The SEAT_READERS variable on the Space sets it.
+SEAT_READERS = env_int("SEAT_READERS", 3, 1, 6)
 RELEASE_GAP_DAYS = 45        # show dates this far from the movie's release get a warning (release.py)
 
 # --- Seat tracker ---------------------------------------------------------------
