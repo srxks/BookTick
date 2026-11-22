@@ -27,7 +27,7 @@ NTFY_TOKEN = os.environ.get("NTFY_TOKEN", "").strip()
 # Shown at the top of the page for a few seconds each time it opens (it stays while you hover
 # or touch it). Set NOTICE = None to stop showing it.
 NOTICE = {
-    "title": "Didn't expect this to be the tweet to hit 😭",
+    "title": "Didn't expect the to be the tweet to hit 😭",
     "body": "So many of you showed up that the free setup behind BookTick couldn't keep up. Your watchers kept "
             "tracking tickets the whole time, but ntfy's free service only takes so many alerts a day from one app, "
             "and we blew way past that, so a lot of ntfy alerts never reached your phone. Really sorry! Please check "
@@ -43,7 +43,7 @@ NOTICE = {
                  ["Dune: Part Three", "https://cdn.district.in/movies-assets/images/cinema/"
                                       "dune-3-b6b76310-d2a3-11f1-8420-573362bdcd46.jpg"],
              ]},
-    "seconds": 3,
+    "seconds": 7,
 }
 
 # --- Checking -------------------------------------------------------------------
