@@ -454,6 +454,8 @@ def note_ntfy(snapshot, results):
         return
     limited = rate_limited(results)
     delivered = any(channel == "ntfy" and ok for channel, ok, _ in results)
+    if (snapshot.get("ntfy_token") or "").strip():
+        limited = False  # its own ntfy account's allowance: says nothing about the Space's
     live = state["tasks"].get(snapshot.get("id"))
     if live is not None and limited and not live.get("ntfy_owed"):
         live["ntfy_owed"] = time.time()
@@ -758,6 +760,9 @@ def housekeeping(today):
                 changed = True
         if catchup.arm(state["tasks"]):  # alerts ntfy turned away: send them again once it takes them
             changed = True
+        if catchup.pause_unreachable(state["tasks"]):  # ntfy alone, no key: paused until they add one
+            changed = True
+        catchup.tell_paused(state["tasks"])
         if changed:
             save_tasks()
     for tid in reports:  # sending takes a few seconds, so not on the scheduler's thread

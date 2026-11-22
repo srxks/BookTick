@@ -16,9 +16,9 @@ import gradio as gr
 from . import access, district, duplicates, engine, tracker, traffic
 from .actions import new_token
 from .names import name_for
-from .alerts import describe_results, sample_shows, send_task_notification
+from .alerts import describe_results, ntfy_account, ntfy_alone, sample_shows, send_task_notification
 from .config import (DEFAULT_CITY, DEFAULT_URL, MAX_ALERTS, MAX_CINEMA_DAYS, MAX_CINEMAS_PER_WATCHER, MAX_INTERVAL,
-                     MAX_RANGE_DAYS,
+                     MAX_RANGE_DAYS, NTFY_TOKEN,
                      MAX_TRACKED_SHOWS, MIN_INTERVAL,
                      PREVIEW_CACHE, SEATS_MIN_DEFAULT, SEATS_MIN_MAX, TIME_SLOTS, TRACK_DAYS_AHEAD)
 from .core import (add_log, date_label, dates_label, format_label, formats_label, json_list, log_lock, movie_list,
@@ -44,19 +44,58 @@ def toast(ok, text):
     (gr.Info if ok else gr.Warning)(esc(shorten(text, 240)))
 
 
-def clean_channels(ntfy, tg_token, tg_chat, discord):
+def clean_channels(ntfy, tg_token, tg_chat, discord, ntfy_token=""):
     """Validate alert settings. Returns (channels, error)."""
     ntfy = re.sub(r"^(https?://)?ntfy\.sh/", "", (ntfy or "").strip()).strip("/")
     tg_token, tg_chat, discord = (tg_token or "").strip(), (tg_chat or "").strip(), (discord or "").strip()
+    ntfy_token = (ntfy_token or "").strip()
     if ntfy and not re.fullmatch(r"[A-Za-z0-9_-]{1,64}", ntfy):
         return None, "ntfy topic names can only use letters, numbers, <code>-</code> and <code>_</code>."
+    if ntfy_token and not re.fullmatch(r"tk_[A-Za-z0-9]{8,64}", ntfy_token):
+        return None, "That ntfy key doesn't look right. Tap <b>Connect ntfy</b> in the ntfy tab to fill it in."
+    if ntfy_token and not ntfy:
+        return None, "Add the ntfy topic your phone is subscribed to, as well as the key."
     if bool(tg_token) != bool(tg_chat):
         return None, "Telegram needs both the bot token and your chat ID."
     if discord and not discord.startswith("https://"):
         return None, "The Discord webhook URL should start with <code>https://</code>."
     if not (ntfy or tg_token or discord):
         return None, "Add at least one way to alert you: ntfy, Telegram or Discord."
-    return {"ntfy_topic": ntfy, "telegram_token": tg_token, "telegram_chat_id": tg_chat, "discord_webhook": discord}, None
+    return {"ntfy_topic": ntfy, "telegram_token": tg_token, "telegram_chat_id": tg_chat, "discord_webhook": discord,
+            "ntfy_token": ntfy_token}, None
+
+
+NTFY_ALONE = ("ntfy's free service can't take every alert BookTick sends, so ntfy alone may miss yours. In the ntfy "
+              "tab, tap <b>Connect ntfy</b> (just a username and password, free), or add Telegram or Discord.")
+
+
+def ntfy_token_problem(channels):
+    """Why these channels won't do for a watcher (ntfy alone, without a token, while the Space
+    has no ntfy account of its own), or what ntfy says is wrong with the token. None if fine."""
+    if ntfy_alone(channels) and not NTFY_TOKEN:
+        return NTFY_ALONE
+    if channels.get("ntfy_token"):
+        try:
+            ntfy_account(channels["ntfy_token"])
+        except ValueError:
+            return "ntfy didn't accept that key. Tap <b>Connect ntfy</b> in the ntfy tab again to get a new one."
+        except Exception:
+            return None  # ntfy didn't answer: the token's checked again by the test alert
+    return None
+
+
+def ntfy_account_note(token):
+    """'Signed in to ntfy as arun · 240 of 250 alerts left today', for a test alert."""
+    try:
+        info = ntfy_account(token)
+    except ValueError:
+        return "ntfy didn't accept your key. Tap Connect ntfy again to get a new one."
+    except Exception:
+        return "Couldn't check your ntfy key just now."
+    note = f"Signed in to ntfy as {info['user']}" if info.get("user") else "Your ntfy key works"
+    if info.get("left") is not None and info.get("limit"):
+        note += f" · {info['left']} of {info['limit']} alerts left today"
+    return note + "."
 
 
 # ---------------------------------------------------------------------------
@@ -344,14 +383,16 @@ def preview_html(place, shows, task, date, range_note, by, eyebrow=("pin", "Show
 # ---------------------------------------------------------------------------
 # Test alerts and new watchers
 # ---------------------------------------------------------------------------
-def test_user_notification(session, user_name, cinema_value, cin_url, ntfy_top, tg_tok, tg_chat, disc_url):
+def test_user_notification(session, user_name, cinema_value, cin_url, ntfy_top, tg_tok, tg_chat, disc_url,
+                           ntfy_tok=""):
     editing = (session or {}).get("editing")
-    if editing:  # the watcher being edited: its saved token and webhook stand behind "(saved)"
+    if editing:  # the watcher being edited: its saved tokens and webhook stand behind "(saved)"
         with tasks_lock:
             task = dict(state["tasks"].get(editing) or {})
         if access.can_manage(session, task):
             tg_tok, disc_url = kept_secret(tg_tok, task, "telegram_token"), kept_secret(disc_url, task, "discord_webhook")
-    channels, error = clean_channels(ntfy_top, tg_tok, tg_chat, disc_url)
+            ntfy_tok = kept_secret(ntfy_tok, task, "ntfy_token")
+    channels, error = clean_channels(ntfy_top, tg_tok, tg_chat, disc_url, ntfy_tok)
     if error:
         return callout("err", "Can't send a test yet", error)
     wait = access.claim_test(channels, (session or {}).get("admin"))
@@ -366,13 +407,18 @@ def test_user_notification(session, user_name, cinema_value, cin_url, ntfy_top, 
     place = (f"Cinemas in {district.city_label(city)}" if city
              else district.short_cinema_name(cinema_name(link)) if link else "Sample Cinema")
     results = send_task_notification(task, sample_shows(link, place), place, test=True)
+    details = describe_results(results)
+    if channels.get("ntfy_token"):
+        details += f" {ntfy_account_note(channels['ntfy_token'])}"
+    elif ntfy_alone(channels) and not NTFY_TOKEN:
+        details += " Connect your free ntfy account (ntfy tab) so alerts still reach you on busy days."
     if all(ok for _, ok, _ in results):
-        return callout("ok", "Test alert sent. Check your phone.", esc(describe_results(results)))
-    return callout("warn", "Some alerts didn't go through", esc(describe_results(results)))
+        return callout("ok", "Test alert sent. Check your phone.", esc(details))
+    return callout("warn", "Some alerts didn't go through", esc(details))
 
 
 def read_watcher_form(session, cinema_value, cin_url, movie_names, formats, slots, date_val, max_alerts_val,
-                      seats_min_val, ntfy_top, tg_tok, tg_chat, disc_url):
+                      seats_min_val, ntfy_top, tg_tok, tg_chat, disc_url, ntfy_tok=""):
     """The watcher form, checked: (settings, [movies], None), or (None, None, (title, body)) when
     something needs fixing. The settings are everything but the movie and the name."""
     movies = movie_list(movie_names)
@@ -396,9 +442,12 @@ def read_watcher_form(session, cinema_value, cin_url, movie_names, formats, slot
             return None, None, ("That's a lot to keep checking",
                                 f"{plural(len(links), 'cinema')} × {plural(days, 'day')} is {len(links) * days} "
                                 f"cinema-days, and a watcher can check up to {MAX_CINEMA_DAYS}. Pick fewer cinemas or days.")
-    channels, error = clean_channels(ntfy_top, tg_tok, tg_chat, disc_url)
+    channels, error = clean_channels(ntfy_top, tg_tok, tg_chat, disc_url, ntfy_tok)
     if error:
         return None, None, ("Where should we alert you?", error)
+    problem = ntfy_token_problem(channels)
+    if problem:
+        return None, None, ("Connect your free ntfy account", problem)
     settings = dict(
         channels,
         scope="city" if city else "cinema",
@@ -428,14 +477,15 @@ def already_watching(twins):
 
 
 def add_new_watcher(session, user_name, cinema_value, cin_url, movie_names, formats, slots, date_val, max_alerts_val,
-                    seats_min_val, ntfy_top, tg_tok, tg_chat, disc_url, request: gr.Request):
+                    seats_min_val, ntfy_top, tg_tok, tg_chat, disc_url, request: gr.Request, ntfy_tok=""):
     """One watcher per movie picked, each following the same cinemas, formats and dates."""
     session = session or {}
     fail = lambda title, body: (callout("err", title, body), keep(), keep())  # noqa: E731
     if not session.get("owner"):
         return fail("Reload the page", "BookTick couldn't tell which watchers are yours. Reload and try again.")
     settings, movies, error = read_watcher_form(session, cinema_value, cin_url, movie_names, formats, slots, date_val,
-                                                max_alerts_val, seats_min_val, ntfy_top, tg_tok, tg_chat, disc_url)
+                                                max_alerts_val, seats_min_val, ntfy_top, tg_tok, tg_chat, disc_url,
+                                                ntfy_tok)
     if error:
         return fail(*error)
     network = access.network_id(request)
@@ -521,7 +571,7 @@ FRESH_KEYS = ("page_seats", "told_cinemas", "told_quiet_until", "city_open", "se
               "last_new_ts", "last_more_ts", "settle_until")
 # The form's fields, in the order app.py lists them (FORM_FIELDS there): what's put aside, and what's filled in.
 FORM_KEYS = ("city", "cinema_value", "cin_url", "movie_value", "formats_value", "slots", "date", "max_alerts", "seats_min",
-             "name", "ntfy", "tg_token", "tg_chat", "discord")
+             "name", "ntfy", "tg_token", "tg_chat", "discord", "ntfy_token")
 FORM_OUTPUTS = len(FORM_KEYS) + 3  # filling it in also sends the city's cinemas, its movies and a note
 
 
@@ -558,6 +608,7 @@ def watcher_form_values(task, fallback_city):
         "name": task.get("user_label") or "",
         "ntfy": task.get("ntfy_topic") or "", "tg_token": SAVED if token else "",
         "tg_chat": task.get("telegram_chat_id") or "", "discord": f"{SAVED} …{hook[-4:]}" if hook else "",
+        "ntfy_token": SAVED if task.get("ntfy_token") else "",
     }
 
 
@@ -610,8 +661,8 @@ def start_edit(task_id, session, *form):
 def leave_edit(session, current_city):
     """Back to adding watchers, with the form as it was before editing."""
     session.pop("editing", None)
-    before = session.pop("form_before_edit", None) or {"tg_token": "", "discord": ""}  # never leave a stand-in behind
-    for key in ("tg_token", "discord"):
+    before = session.pop("form_before_edit", None) or {"tg_token": "", "discord": "", "ntfy_token": ""}  # no stand-ins
+    for key in ("tg_token", "discord", "ntfy_token"):
         if str(before.get(key) or "").startswith(SAVED):
             before[key] = ""
     return form_mode(session, None), form_updates(before, current_city)
@@ -627,14 +678,14 @@ CHANGE_LABELS = duplicates.WATCHES + [  # what it looks for, then how it alerts
     ("alerts when bookings open", lambda t: to_int(t.get("max_alerts"))),
     ("seats released alerts", lambda t: seats_min(t)),
     ("alert channels", lambda t: tuple(t.get(k) or "" for k in ("ntfy_topic", "telegram_token", "telegram_chat_id",
-                                                                  "discord_webhook"))),
+                                                                  "discord_webhook", "ntfy_token"))),
     ("name", lambda t: t.get("user_label") or ""),
 ]
 WATCH_CHANGES = {what for what, _ in duplicates.WATCHES}
 
 
 def edit_watcher(task_id, session, user_name, cinema_value, cin_url, movie_names, formats, slots, date_val,
-                 max_alerts_val, seats_min_val, ntfy_top, tg_tok, tg_chat, disc_url, current_city, request):
+                 max_alerts_val, seats_min_val, ntfy_top, tg_tok, tg_chat, disc_url, current_city, request, ntfy_tok=""):
     """Save changes: (result, watchers, status, session, edit info, banner, Save button, Cancel button, *form)."""
     stay = (json.dumps({"id": task_id, "go": False}),) + (keep(),) * (3 + FORM_OUTPUTS)  # still editing
     fail = lambda title, body: (callout("err", title, body), keep(), keep(), session) + stay  # noqa: E731
@@ -645,7 +696,8 @@ def edit_watcher(task_id, session, user_name, cinema_value, cin_url, movie_names
         return fail("That watcher is gone", "It may have been deleted. Tap <b>Cancel</b> to add a new one instead.")
     settings, movies, error = read_watcher_form(
         session, cinema_value, cin_url, movie_names, formats, slots, date_val, max_alerts_val, seats_min_val,
-        ntfy_top, kept_secret(tg_tok, task, "telegram_token"), tg_chat, kept_secret(disc_url, task, "discord_webhook"))
+        ntfy_top, kept_secret(tg_tok, task, "telegram_token"), tg_chat, kept_secret(disc_url, task, "discord_webhook"),
+        kept_secret(ntfy_tok, task, "ntfy_token"))
     if error:
         return fail(*error)
     if len(movies) > 1:
@@ -686,6 +738,13 @@ def edit_watcher(task_id, session, user_name, cinema_value, cin_url, movie_names
             live.update(phase="waiting", reminders_left=0, last_result="", last_checked="", last_checked_ts=None)
             if revive:
                 live.update(status="Active", booked=False)
+        unpaused = live.get("paused_for") == "ntfy_token" and not ntfy_alone(live)
+        if unpaused:  # paused until it had a way to reach them (catchup.pause_unreachable): it has one now
+            live.update(status="Active")
+            for key in ("paused_for", "ntfy_told", "ntfy_telling"):
+                live.pop(key, None)
+            changed = changed or ["alert channels"]
+            restart = True
         if changed:
             save_tasks()
     if restart:
@@ -698,7 +757,8 @@ def edit_watcher(task_id, session, user_name, cinema_value, cin_url, movie_names
     if not changed:
         msg = callout("info", "Nothing to save", f"The {esc(title)} watcher already had these settings. {see}")
     else:
-        note = (" It starts over with these, so if bookings are already open you hear straight away."
+        note = (" It's watching again." if unpaused else
+                " It starts over with these, so if bookings are already open you hear straight away."
                 if restart and live.get("status") == "Active" else "")
         msg = callout("ok", f"Saved the {esc(title)} watcher", f"Changed: {esc(', '.join(changed))}.{note} {see}")
     mode, form = leave_edit(session, current_city)
@@ -709,16 +769,16 @@ def edit_watcher(task_id, session, user_name, cinema_value, cin_url, movie_names
 
 
 def save_watcher(session, user_name, cinema_value, cin_url, movie_names, formats, slots, date_val, max_alerts_val,
-                 seats_min_val, ntfy_top, tg_tok, tg_chat, disc_url, current_city, request: gr.Request):
+                 seats_min_val, ntfy_top, tg_tok, tg_chat, disc_url, ntfy_tok, current_city, request: gr.Request):
     """The form's main button: Start watching, or Save changes while a watcher is being edited.
     Returns (result, watchers, status, session, edit info, banner, Save button, Cancel button, *form)."""
     session = session if session is not None else {}
     if session.get("editing"):
         return edit_watcher(session["editing"], session, user_name, cinema_value, cin_url, movie_names, formats, slots,
                             date_val, max_alerts_val, seats_min_val, ntfy_top, tg_tok, tg_chat, disc_url, current_city,
-                            request)
+                            request, ntfy_tok)
     result = add_new_watcher(session, user_name, cinema_value, cin_url, movie_names, formats, slots, date_val,
-                             max_alerts_val, seats_min_val, ntfy_top, tg_tok, tg_chat, disc_url, request)
+                             max_alerts_val, seats_min_val, ntfy_top, tg_tok, tg_chat, disc_url, request, ntfy_tok)
     return result + (session,) + (keep(),) * (4 + FORM_OUTPUTS)
 
 
@@ -738,7 +798,11 @@ def toggle_watcher(task):
     if status not in ("Active", "Paused"):
         return False, ("This tracker has sent its report." if what == "tracker"
                        else "This watcher has finished. Re-arm it to start again.")
+    if status == "Paused" and task.get("paused_for") == "ntfy_token" and ntfy_alone(task) and not NTFY_TOKEN:
+        return False, ("Tap Edit and connect your free ntfy account in the ntfy tab (or add Telegram or Discord) first: "
+                       "it starts watching again when you save.")
     task["status"] = "Paused" if status == "Active" else "Active"
+    task.pop("paused_for", None)
     paused = task["status"] == "Paused"
     add_log(f"{'⏸' if paused else '▶'} [{task.get('user_label')}] {what} {'paused' if paused else 'resumed'}.",
             (task.get("owner"),))

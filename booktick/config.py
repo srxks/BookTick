@@ -27,12 +27,15 @@ NTFY_TOKEN = os.environ.get("NTFY_TOKEN", "").strip()
 # Shown at the top of the page for a few seconds each time it opens (it stays while you hover
 # or touch it). Set NOTICE = None to stop showing it.
 NOTICE = {
-    "title": "Didn't expect the to be the tweet to hit 😭",
-    "body": "So many of you showed up that the free setup behind BookTick couldn't keep up. Your watchers kept "
-            "tracking tickets the whole time, but ntfy's free service only takes so many alerts a day from one app, "
-            "and we blew way past that, so a lot of ntfy alerts never reached your phone. Really sorry! Please check "
-            "your watchers once, and add Telegram or Discord for alerts for now (Telegram's first in the form, with "
-            "steps). Looking for a better free fix!",
+    "title": "Didn't expect the tweet to be a hit 😭",
+    # One paragraph per line.
+    "body": [
+        "So many of you joined that BookTick's free setup couldn't keep up.",
+        "Your watchers kept tracking tickets the whole time. But ntfy only takes so many alerts a day for free, "
+        "and we went way past that, so a lot of ntfy alerts never reached you. Sorry!",
+        "Only using ntfy? Your watcher is paused for now. Tap Edit on it, then Connect ntfy (just a username and "
+        "password, free) or add Telegram, and save. It starts watching again right away.",
+    ],
     "link": {"text": "Follow @booktick_chennai on Telegram",
              "url": "https://t.me/booktick_chennai",
              "lead": "Booking updates for Doomsday and Dune in Chennai, in one channel:",
@@ -43,7 +46,7 @@ NOTICE = {
                  ["Dune: Part Three", "https://cdn.district.in/movies-assets/images/cinema/"
                                       "dune-3-b6b76310-d2a3-11f1-8420-573362bdcd46.jpg"],
              ]},
-    "seconds": 7,
+    "seconds": 15,
 }
 
 # --- Checking -------------------------------------------------------------------

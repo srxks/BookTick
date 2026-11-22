@@ -119,6 +119,7 @@ HEAD = "\n".join([
     "<script>",
     read_static("app.js"),
     "</script>",
+    "<script>", read_static("ntfy_connect.js"), "</script>",  # the ntfy tab's Connect ntfy
 ] + ([
     # config.NOTICE: a note at the top of the page for a few seconds. It sits outside Gradio's
     # page (scoped app.css can't reach it), so it brings its own styles, the same in both themes.

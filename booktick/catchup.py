@@ -79,3 +79,80 @@ def heard(rate_limited, delivered):
 def log_time(task):
     log = task.get("alert_log") or []
     return (log[-1].get("ts") if log else None) or time.time()
+
+
+# ---------------------------------------------------------------------------
+# Watchers ntfy alone can't be trusted to reach
+# ---------------------------------------------------------------------------
+# A watcher whose only channel is ntfy, with no token of its own, shares the Space's small free
+# allowance with everyone, so on a busy day its alerts don't arrive. Unless the Space has an ntfy
+# account (NTFY_TOKEN), it's paused (paused_for "ntfy_token") until its owner adds their own free
+# ntfy token, or Telegram or Discord (handlers.edit_watcher starts it again). Each topic is told
+# once, by ntfy, as soon as ntfy takes the note (at most TELL_BATCH a minute).
+TELL_BATCH = 20
+TELL_RETRY = 600
+
+
+def pause_unreachable(tasks):
+    """Pause the watchers ntfy alone can't be trusted to reach. Call with tasks_lock held.
+    Returns True if any was paused."""
+    from .alerts import ntfy_alone
+    from .config import NTFY_TOKEN
+
+    if NTFY_TOKEN:
+        return False
+    paused = False
+    for task in tasks.values():
+        if task.get("kind") != "tracker" and task.get("status") == "Active" and ntfy_alone(task):
+            task.update(status="Paused", paused_for="ntfy_token")
+            task.pop("catchup", None)
+            add_log(f"⏸ [{task.get('user_label') or 'Watcher'}] Paused: ntfy alone can't reach you reliably right now "
+                    "(its free service can't take every alert BookTick sends). Tap Edit on this watcher, tap Connect ntfy "
+                    "in the ntfy tab (just a username and password, free) or add Telegram, and save: it starts "
+                    "watching again.",
+                    (task.get("owner"),))
+            paused = True
+    return paused
+
+
+def tell_paused(tasks, now=None):
+    """Tell each paused watcher's ntfy topic why, once. Call with tasks_lock held; the notes go
+    out in the background."""
+    from . import outbox
+
+    now = now or time.time()
+    if now < _state["blocked_until"]:
+        return
+    topics = {}
+    for tid, task in tasks.items():
+        if (task.get("paused_for") == "ntfy_token" and task.get("status") == "Paused" and not task.get("ntfy_told")
+                and now - (task.get("ntfy_telling") or 0) >= TELL_RETRY and (task.get("ntfy_topic") or "").strip()):
+            topics.setdefault(task["ntfy_topic"].strip().lower(), []).append(tid)
+    for topic, ids in list(topics.items())[:TELL_BATCH]:
+        for tid in ids:
+            tasks[tid]["ntfy_telling"] = now
+        outbox.send(f"ntfy-note:{topic}", lambda topic=topic, ids=tuple(ids): _tell(topic, ids))
+
+
+NOTE_TITLE = "⏸ BookTick paused your watcher"
+NOTE_BODY = ("So many people joined that ntfy's free service couldn't take all of BookTick's alerts, so yours might "
+             "not reach you. Tap Edit on your watcher, then Connect ntfy in the ntfy tab (just pick a username and "
+             "password, it's free) or add Telegram, and save. It starts watching again straight away.")
+
+
+def _tell(topic, ids):
+    from .alerts import rate_limited, send_ntfy_notice
+    from .config import PUBLIC_URL
+    from .core import state, tasks_lock
+    from .storage import save_tasks
+
+    results = send_ntfy_notice(topic, NOTE_TITLE, NOTE_BODY, click=PUBLIC_URL or None)
+    delivered = any(ok for _, ok, _ in results)
+    with tasks_lock:
+        for tid in ids:
+            task = state["tasks"].get(tid)
+            if task is not None and delivered:
+                task["ntfy_told"] = True
+        if delivered:
+            save_tasks()
+    heard(rate_limited(results), delivered)

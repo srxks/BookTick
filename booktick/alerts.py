@@ -12,10 +12,51 @@ from .core import fmt_clock, fmt_price, fmt_when, now_ist, plural, redact, seats
 from .district import city_label, query_url, short_cinema_name
 
 
-def ntfy_headers():
-    """With an ntfy account's token (NTFY_TOKEN), alerts count against that account's daily
-    allowance instead of the free one ntfy.sh gives this Space's internet address."""
-    return {"Authorization": f"Bearer {NTFY_TOKEN}"} if NTFY_TOKEN else None
+NTFY_ACCOUNT_URL = "https://ntfy.sh/v1/account"
+
+
+def ntfy_token_of(task=None):
+    """The ntfy token alerts go out with: the person's own (their free ntfy account), else the
+    Space's (NTFY_TOKEN), else none. Without one, ntfy.sh counts every alert from this Space's
+    internet address against one small free allowance, shared by everyone."""
+    return str((task or {}).get("ntfy_token") or "").strip() or NTFY_TOKEN
+
+
+def ntfy_headers(task=None):
+    token = ntfy_token_of(task)
+    return {"Authorization": f"Bearer {token}"} if token else None
+
+
+def ntfy_alone(task):
+    """Alerts go only to ntfy, without a token: on a busy day they may not arrive at all."""
+    return bool((task.get("ntfy_topic") or "").strip() and not ntfy_token_of(task)
+                and not (task.get("telegram_token") and task.get("telegram_chat_id"))
+                and not (task.get("discord_webhook") or "").strip())
+
+
+def ntfy_account(token, timeout=8):
+    """What ntfy.sh says about a token's account: {"user", "left", "limit", "per"}, any of which
+    can be None. Raises ValueError when ntfy doesn't accept the token."""
+    res = requests.get(NTFY_ACCOUNT_URL, headers={"Authorization": f"Bearer {token}"}, timeout=timeout)
+    if res.status_code in (401, 403):
+        raise ValueError("ntfy didn't accept that token")
+    res.raise_for_status()
+    body = res.json() if res.content else {}
+    limits, stats = body.get("limits") or {}, body.get("stats") or {}
+    return {"user": body.get("username"), "left": stats.get("messages_remaining"), "limit": limits.get("messages"),
+            "per": limits.get("basis")}
+
+
+def send_ntfy_notice(topic, title, message, click=None):
+    """A plain note to an ntfy topic (not about shows), on the Space's allowance. [(channel, ok, detail)]."""
+    payload = {"topic": topic, "title": title, "message": message, "priority": 4, "tags": ["warning"]}
+    if click:
+        payload["click"] = click
+    try:
+        res = requests.post("https://ntfy.sh", json=payload, headers=ntfy_headers(), timeout=10)
+        return [("ntfy", res.ok, "sent" if res.ok else response_error(res))]
+    except Exception as e:
+        return [("ntfy", False, str(e))]
 
 
 def shared_chat(chat_id):
@@ -243,7 +284,7 @@ def send_task_notification(task, shows, place, kind="opened", count=1, max_alert
             payload["actions"] = [{"action": "http", "label": label, "url": url, "method": "POST", "clear": True}
                                   for label, url in buttons]
         try:
-            res = requests.post("https://ntfy.sh", json=payload, headers=ntfy_headers(), timeout=10)
+            res = requests.post("https://ntfy.sh", json=payload, headers=ntfy_headers(task), timeout=10)
             results.append(("ntfy", res.ok, "sent" if res.ok else response_error(res)))
         except Exception as e:
             results.append(("ntfy", False, str(e)))
@@ -311,7 +352,7 @@ def send_seatmap(task, show, place, png, free, total, image_link):
             res = requests.post("https://ntfy.sh", json={
                 "topic": topic, "title": title, "message": caption, "priority": 4, "tags": ["seat"],
                 "attach": image_link, "filename": "seatmap.png",
-            }, headers=ntfy_headers(), timeout=10)
+            }, headers=ntfy_headers(task), timeout=10)
             results.append(("ntfy", res.ok, "sent" if res.ok else response_error(res)))
         except Exception as e:
             results.append(("ntfy", False, str(e)))
@@ -353,7 +394,7 @@ def send_report(task, headline, lines, link):
         if link:
             payload["click"] = link
         try:
-            res = requests.post("https://ntfy.sh", json=payload, headers=ntfy_headers(), timeout=10)
+            res = requests.post("https://ntfy.sh", json=payload, headers=ntfy_headers(task), timeout=10)
             results.append(("ntfy", res.ok, "sent" if res.ok else response_error(res)))
         except Exception as e:
             results.append(("ntfy", False, str(e)))

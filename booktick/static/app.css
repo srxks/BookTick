@@ -983,3 +983,21 @@ a.bt-btn { text-decoration: none !important; }
 .bt-tip .bt-callout-title { font-size: .88rem; }
 .bt-tip-test { margin: 2px 0 0 !important; font-weight: 750 !important; color: var(--bt-brand) !important; }
 .bt-tip-test * { color: inherit !important; }
+
+/* ---------- Connect ntfy (static/ntfy_connect.js) ---------- */
+.bt-ntfy-connect { margin: 4px 0 10px; padding: 12px 14px; border-radius: 12px; background: var(--bt-surface-2);
+  border: 1px solid var(--bt-line); }
+.bt-ntfy-connect > b { display: block; font-size: .9rem; color: var(--bt-text); }
+.bt-ntfy-connect .bt-hint { margin: 4px 0 10px !important; }
+.bt-ntfy-row { display: flex; flex-wrap: wrap; gap: 8px; }
+.bt-ntfy-row input { flex: 1 1 140px; min-width: 0; height: 40px; padding: 0 12px; border-radius: 10px; font: inherit;
+  font-size: .9rem; color: var(--bt-text); background: var(--bt-surface); border: 1px solid var(--bt-line); }
+.bt-ntfy-row input:focus { outline: 2px solid var(--bt-brand); outline-offset: 0; border-color: transparent; }
+.bt-ntfy-go { flex: 0 0 auto; height: 40px; padding: 0 16px; border-radius: 10px; border: 0; cursor: pointer; font: inherit;
+  font-size: .9rem; font-weight: 700; color: #fff; background: var(--bt-grad); }
+.bt-ntfy-go:disabled { opacity: .6; cursor: wait; }
+.bt-ntfy-status { margin: 8px 0 0 !important; font-size: .84rem; color: var(--bt-muted); min-height: 0; }
+.bt-ntfy-status:empty { display: none; }
+.bt-ntfy-status[data-tone="ok"] { color: var(--bt-ok); font-weight: 600; }
+.bt-ntfy-status[data-tone="err"] { color: var(--bt-err); font-weight: 600; }
+@media (max-width: 640px) { .bt-ntfy-go { flex: 1 1 100%; } }

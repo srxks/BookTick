@@ -12,9 +12,15 @@
     box.setAttribute("aria-modal", "true");
     box.setAttribute("aria-labelledby", "bt-notice-title");
     box.innerHTML = '<button type="button" class="bt-notice-x" aria-label="Close">×</button>' +
-      '<b class="bt-notice-title" id="bt-notice-title"></b><p class="bt-notice-body"></p>';
+      '<b class="bt-notice-title" id="bt-notice-title"></b>';
     box.querySelector(".bt-notice-title").textContent = note.title || "";
-    box.querySelector(".bt-notice-body").textContent = note.body;
+    // The body: one paragraph, or a list of them.
+    (Array.isArray(note.body) ? note.body : [note.body]).forEach((text) => {
+      const p = document.createElement("p");
+      p.className = "bt-notice-body";
+      p.textContent = text;
+      box.appendChild(p);
+    });
     if (note.link && /^https:\/\//.test(note.link.url || "")) {
       // The movies' posters, a line about the channel, and its link.
       const link = document.createElement("a");

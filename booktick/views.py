@@ -139,9 +139,27 @@ TELEGRAM_STEPS = (
     "</ol>"
 )
 NTFY_NOTE = callout(
-    "warn", "ntfy can miss alerts on busy days",
-    "ntfy's free service only takes so many alerts a day from BookTick, shared by everyone using it. "
-    "Add Telegram or Discord too, so you hear when tickets open.",
+    "warn", "ntfy needs your own free account now",
+    "ntfy's free service only takes so many alerts a day from BookTick, shared by everyone. With your own free "
+    "ntfy account, your alerts use your own allowance instead. Connect it below: it takes a minute.",
+)
+# Under the ntfy topic: make (or sign in to) a free ntfy account and fill in its key, all in the
+# browser (static/ntfy_connect.js). These inputs aren't Gradio's: the password never reaches BookTick.
+NTFY_CONNECT = (
+    '<div class="bt-ntfy-connect">'
+    "<b>Connect your free ntfy account</b>"
+    '<p class="bt-hint">New to it? Just pick a username and password: we make the account for you. Already have '
+    "one? Use its username and password. They go straight from your browser to ntfy; BookTick only keeps the key "
+    "ntfy gives back.</p>"
+    '<div class="bt-ntfy-row">'
+    '<input type="text" data-bt-ntfy-user placeholder="ntfy username" autocomplete="username" autocapitalize="off" '
+    'spellcheck="false" aria-label="ntfy username">'
+    '<input type="password" data-bt-ntfy-pass placeholder="Password" autocomplete="new-password" '
+    'aria-label="ntfy password">'
+    '<button type="button" class="bt-ntfy-go" data-bt-ntfy-connect>Connect ntfy</button>'
+    "</div>"
+    '<p class="bt-ntfy-status" data-bt-ntfy-status aria-live="polite"></p>'
+    "</div>"
 )
 
 
@@ -747,6 +765,13 @@ def full_watcher_card(task_id, t, session):
     ))
 
     pulse = '<span class="bt-pulse"></span>' if status == "Active" else ""
+    paused_note = ""
+    if status == "Paused" and t.get("paused_for") == "ntfy_token":  # catchup.pause_unreachable
+        paused_note = callout(
+            "warn", "Paused until ntfy can reach you",
+            "ntfy's free service couldn't take every alert BookTick sends, so yours might not arrive. Tap <b>Edit</b>, "
+            "connect your free ntfy account in the ntfy tab (just a username and password), or add Telegram, then "
+            "save: it starts watching again.")
     return f"""
 <article class="bt-card" data-status="{esc(status)}" data-group="{group}">
   <div class="bt-card-head">
@@ -765,6 +790,7 @@ def full_watcher_card(task_id, t, session):
   {sent_html(t, phase, phase_tone, sent)}
   {seatmap_link(t)}
   {last_html}
+  {paused_note}
   <div class="bt-chans">{icon("bell")}{channel_chips(t, detailed=bool(session.get("admin") or mine))}</div>
   {seats_min_html(task_id, t) if status != "Expired" else ""}
   {admin_meta(task_id, t) if session.get("admin") else ""}

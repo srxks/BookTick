@@ -23,7 +23,7 @@ from booktick.engine import start_engine
 from booktick.storage import start_storage
 from booktick.theme import CSS, HEAD, favicon_file, theme
 from booktick.traffic import start_traffic
-from booktick.views import (NTFY_NOTE, TELEGRAM_STEPS, about_html, admin_status_html, cinema_picker_html,
+from booktick.views import (NTFY_CONNECT, NTFY_NOTE, TELEGRAM_STEPS, about_html, admin_status_html, cinema_picker_html,
                             date_picker_html, format_picker_html, engine_note_html, footer_html, header_html, hint, icon,
                             logs_skeleton, movie_picker_html, phone_tip_html,
                             status_skeleton, step_head, watchers_skeleton)
@@ -125,6 +125,11 @@ with gr.Blocks(title=f"{APP_NAME} · Movie ticket alerts for District", theme=th
                                 gr.HTML('<p class="bt-hint">Install the free <b>ntfy</b> app, tap <b>+</b> and subscribe to a topic. Enter the same topic here.</p>')
                                 ntfy_topic_input = gr.Textbox(label="ntfy topic", placeholder="e.g. arun_tickets_982", max_lines=1,
                                                               elem_id="bt-ntfy")
+                                gr.HTML(NTFY_CONNECT, elem_classes="bt-root-html")
+                                ntfy_token_input = gr.Textbox(
+                                    label="ntfy key", type="password", max_lines=1, elem_id="bt-ntfy-token",
+                                    placeholder="Filled in when you connect",
+                                )
                                 gr.HTML(phone_tip_html("bt-test-btn"), elem_classes="bt-root-html")
 
                     with gr.Column(elem_classes="bt-step"):
@@ -268,7 +273,7 @@ with gr.Blocks(title=f"{APP_NAME} · Movie ticket alerts for District", theme=th
 
     # --- Events ---------------------------------------------------------------
     pick_inputs = [cinema_value, cin_url_input, movie_value, formats_value, slots_input, target_date_input]
-    channels = [ntfy_topic_input, tg_token_input, tg_chat_input, disc_hook_input]
+    channels = [ntfy_topic_input, tg_token_input, tg_chat_input, disc_hook_input, ntfy_token_input]
     admin_views = [engine_controls, unlock_row, lock_btn, clear_logs_btn, traffic_panel, tracker_tab]
     live = [status_box, watchers_box, log_box, trackers_box]
     tr_channels = [tr_ntfy, tr_tg_token, tr_tg_chat, tr_discord]

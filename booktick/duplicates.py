@@ -70,6 +70,11 @@ def merge(copies):
             found = next((channel(t, name) for t in others if channel(t, name)), None)
             if found:
                 kept.update(zip(keys, found))
+    if not kept.get("ntfy_token"):  # a copy that had the key to the same ntfy topic
+        kept["ntfy_token"] = next((t["ntfy_token"] for t in others if t.get("ntfy_token")
+                                   and (t.get("ntfy_topic") or "").lower() == (kept.get("ntfy_topic") or "").lower()), "")
+        if not kept["ntfy_token"]:
+            kept.pop("ntfy_token")
     kept["max_alerts"] = min(MAX_ALERTS, max(to_int(t.get("max_alerts")) or MAX_ALERTS for t in copies))
     kept["seats_min"] = min(seats_min(t) for t in copies)
     kept["alert_count"] = max(to_int(t.get("alert_count")) or 0 for t in copies)
