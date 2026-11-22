@@ -7,9 +7,10 @@ import traceback
 from collections import Counter
 from datetime import datetime, timedelta
 
-from . import access, district, engine, seatmap, tracker, traffic
+from . import access, catchup, district, engine, seatmap, tracker, traffic
 from .alerts import cinema_short
 from .config import (ADMIN_KEY, APP_NAME, APP_TAGLINE, AUTHOR_NAME, DATABASE_URL, GITHUB_AVATAR, GITHUB_URL,
+                     NTFY_LOW_LEFT,
                      BASE_FORMATS, FORMATS, MAX_CINEMAS_PER_WATCHER, MAX_RANGE_DAYS, SEATS_MIN_CHOICES, TIME_SLOTS)
 from .core import (ago, date_is_past, dates_label, fmt_clock, fmt_price, formats_label, logs_for, now_ist, plural,
                    seats_min, seats_min_label, shorten, state, task_cinemas, task_dates, today_ist,
@@ -677,6 +678,25 @@ def watcher_card(task_id, t, session):
                 f'{hint("This watcher&#39;s details couldn&#39;t be shown right now. It&#39;s still being checked.")}</article>')
 
 
+def ntfy_low(t):
+    """Is this watcher's own ntfy key nearly used up today (NTFY_LOW_LEFT or fewer left)?"""
+    info = catchup.key_allowance(t.get("ntfy_token")) if t.get("ntfy_token") else None
+    left = (info or {}).get("left")
+    return left is not None and left <= NTFY_LOW_LEFT
+
+
+def ntfy_left_html(t):
+    """'ntfy: 241 of 250 messages left · resets in 5 h', from what ntfy last said about this
+    watcher's own key (catchup.key_allowance; nothing until it's been asked)."""
+    info = catchup.key_allowance(t.get("ntfy_token")) if t.get("ntfy_token") else None
+    if not info:
+        return ""
+    if ntfy_low(t):
+        return ('<p class="bt-ntfy-left">ntfy: nearly used up for today, so a fresh free ntfy account is being '
+                "set up for you.</p>")
+    return f'<p class="bt-ntfy-left">ntfy: {esc(catchup.describe_allowance(info))}</p>'
+
+
 def full_watcher_card(task_id, t, session):
     status = t.get("status", "")
     label, tone, group = STATUS_META.get(status, (status or "Unknown", "paused", "finished"))
@@ -749,6 +769,9 @@ def full_watcher_card(task_id, t, session):
     ))
 
     pulse = '<span class="bt-pulse"></span>' if status == "Active" else ""
+    # Their own key nearly used up: their page swaps it for a new free account's (ntfy_connect.js).
+    # Only on their own cards: the admin's browser never makes accounts for other people.
+    low_attr = f' data-bt-ntfy-low="{esc(task_id)}"' if mine and status == "Active" and ntfy_low(t) else ""
     paused_note = ""
     if status == "Paused" and t.get("paused_for") == "ntfy_token":  # catchup.pause_unreachable
         paused_note = callout(
@@ -756,7 +779,7 @@ def full_watcher_card(task_id, t, session):
             "ntfy couldn't take every alert BookTick sends, so yours might not arrive. Tap <b>Resume</b>: BookTick "
             "sets up a free ntfy account for you and it starts watching again.")
     return f"""
-<article class="bt-card" data-status="{esc(status)}" data-group="{group}">
+<article class="bt-card" data-status="{esc(status)}" data-group="{group}"{low_attr}>
   <div class="bt-card-head">
     <span class="bt-badge s-{tone}">{pulse}{label}</span>
     <span class="bt-owner">{icon("user")}{owner}</span>
@@ -775,6 +798,7 @@ def full_watcher_card(task_id, t, session):
   {last_html}
   {paused_note}
   <div class="bt-chans">{icon("bell")}{channel_chips(t, detailed=bool(session.get("admin") or mine))}</div>
+  {ntfy_left_html(t) if session.get("admin") or mine else ""}
   {seats_min_html(task_id, t) if status != "Expired" else ""}
   {admin_meta(task_id, t) if session.get("admin") else ""}
   <div class="bt-actions">{"".join(actions)}</div>
@@ -1085,6 +1109,7 @@ def engine_note_html(session):
             ("District pages", f"{h['pages']} watched · {h['pages'] - h.get('dormant', 0)} loaded each round · "
                                f"{h['inflight']} loading · {h['failing']} failing"),
             ("Checks", f"{state['check_count']} since the last restart")]
+    rows += catchup.ntfy_status_rows()  # what ntfy says is left, and why the last note didn't go
     grid = "".join(f"<div><dt>{k}</dt><dd>{esc(v)}</dd></div>" for k, v in rows)
     return note + f'<dl class="bt-health">{grid}</dl>'
 

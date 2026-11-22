@@ -19,6 +19,20 @@
     if (el) { el.textContent = text; el.dataset.tone = tone || ""; }
   };
 
+  // This browser's ntfy key, kept here and used for all its watchers: one account per browser.
+  // A new one is made only when there's none yet, or the old one's messages for today are nearly
+  // used up (the card says so: data-bt-ntfy-low, below).
+  const STORE = "booktick-ntfy-key";
+  const stored = () => { try { return localStorage.getItem(STORE) || ""; } catch (e) { return ""; } };
+  const remember = (key) => { try { localStorage.setItem(STORE, key); } catch (e) {} };
+  const browserKey = async () => {
+    const kept = stored();
+    if (/^tk_[A-Za-z0-9]{8,64}$/.test(kept)) return kept;
+    const key = await makeKey();
+    remember(key);
+    return key;
+  };
+
   // A new free ntfy account and its key. Resolves to the key, or throws with what to tell them.
   const makeKey = async () => {
     for (let attempt = 0; attempt < 2; attempt++) {
@@ -53,7 +67,7 @@
     button.disabled = true;
     if (label) label.textContent = "Setting up ntfy…";
     try {
-      const key = await makeKey();
+      const key = await browserKey();
       const card = button.closest(".bt-card");
       if (card) card.classList.add("is-busy");
       window.BookTick.send("ntfyresume-" + key, button.getAttribute("data-bt-ntfy-resume"));
@@ -80,7 +94,7 @@
     busy = true;
     say("Setting up ntfy for you…");
     try {
-      key.value = await makeKey();
+      key.value = await browserKey();
       key.dispatchEvent(new Event("input", { bubbles: true }));  // tells Gradio the value changed
       say("✓ ntfy is set up.", "ok");
       setTimeout(() => { letThrough = button; button.click(); }, 300);  // once Gradio has the key
@@ -91,4 +105,21 @@
       busy = false;
     }
   }, true);  // capture: runs before Gradio's own click handler
+
+  // One of this person's own cards says its key is nearly used up for today: make a new free
+  // account and hand its key to BookTick, which swaps it in for all their watchers that used the
+  // old one. Once per visit, and never while another setup is running.
+  let swapped = false;
+  setInterval(async () => {
+    const card = document.querySelector("[data-bt-ntfy-low]");
+    if (!card || swapped || busy) return;
+    swapped = true;
+    try {
+      const key = await makeKey();
+      remember(key);
+      window.BookTick.send("ntfyswap-" + key, card.getAttribute("data-bt-ntfy-low"));
+    } catch (e) {
+      swapped = false;  // ntfy didn't answer: try again in a bit
+    }
+  }, 5000);
 })();

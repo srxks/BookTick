@@ -359,7 +359,8 @@ with gr.Blocks(title=f"{APP_NAME} · Movie ticket alerts for District", theme=th
                              js=f"(v) => ({JS} && {JS}.date ? {JS}.date.sync(v) : [])")
 
     timer = gr.Timer(3)
-    timer.tick(h.poll_status, inputs=[session], outputs=[session] + live + [traffic_box], show_progress="hidden")
+    timer.tick(h.poll_status, inputs=[session], outputs=[session] + live + [traffic_box, engine_note],
+               show_progress="hidden")
     demo.load(
         h.on_page_load, inputs=[identity_box],
         outputs=[session, admin_store, target_date_input, interval_slider, engine_note, toggle_engine_btn,

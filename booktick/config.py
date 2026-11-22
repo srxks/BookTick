@@ -23,6 +23,10 @@ PUBLIC_URL = (os.environ.get("PUBLIC_URL", "").strip()
 # "your watcher is paused" notes (catchup.tell_paused). Alerts never use it: each person's
 # alerts go out with their own free ntfy key (static/ntfy_connect.js). NTFY_TOKEN is read too.
 NTFY_NOTE_TOKEN = (os.environ.get("NTFY_NOTE_TOKEN", "") or os.environ.get("NTFY_TOKEN", "")).strip()
+# A person's ntfy key with this many messages or fewer left today is swapped for a new free
+# account's, by their browser, the next time they open BookTick (static/ntfy_connect.js). ntfy's
+# maintainer allowed making a new account once one's daily allowance is used up (Nov 2026).
+NTFY_LOW_LEFT = 10
 
 # --- A note for everyone ------------------------------------------------------------
 # Shown at the top of the page for a few seconds each time it opens (it stays while you hover

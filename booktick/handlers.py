@@ -122,15 +122,17 @@ def live_views(session, force=False):
 
 
 def poll_status(session):
-    """Every few seconds from each open tab: what changed, and (for the admin) the Traffic panel."""
+    """Every few seconds from each open tab: what changed, and (for the admin) the Traffic panel
+    and the engine card (with what ntfy says is left)."""
     if not session or not session.get("owner"):
-        return session, keep(), keep(), keep(), keep(), keep()
+        return session, keep(), keep(), keep(), keep(), keep(), keep()
     if session.get("admin"):
         panel = fresh(session, "traffic", traffic_html())
+        engine_card = fresh(session, "engine", engine_note_html(session))
     else:
         traffic.seen(session["owner"])  # this browser still has BookTick open
-        panel = keep()
-    return (session,) + live_views(session) + (panel,)
+        panel = engine_card = keep()
+    return (session,) + live_views(session) + (panel, engine_card)
 
 
 # ---------------------------------------------------------------------------
@@ -843,6 +845,28 @@ def set_seats_min(task, value):
     return True, text
 
 
+def swap_ntfy_key(session, task_id, key):
+    """Swap the ntfy key of this watcher, and of the same person's other watchers using the same
+    key, for a new one their page just made (its old account's messages for today were nearly
+    used up). Only for the person's own watchers. Returns (ok, message)."""
+    channels, error = clean_channels("ntfy", "", "", "", key)
+    if error or ntfy_token_problem(dict(channels, ntfy_topic="ntfy")):
+        return False, "Couldn't set up a new ntfy account just now."
+    owner = (session or {}).get("owner")
+    with tasks_lock:
+        task = state["tasks"].get(task_id)
+        old = (task or {}).get("ntfy_token")
+        if not task or not owner or task.get("owner") != owner or not old:
+            return False, "That watcher no longer exists."
+        mine = [t for t in state["tasks"].values() if t.get("owner") == owner and t.get("ntfy_token") == old]
+        for t in mine:
+            t["ntfy_token"] = channels["ntfy_token"]
+        save_tasks()
+        add_log(f"🔑 [{task.get('user_label') or 'Watcher'}] ntfy's messages for today were nearly used up, so a fresh "
+                f"free ntfy account now sends your alerts ({plural(len(mine), 'watcher')}).", (owner,))
+    return True, "ntfy was nearly used up for today, so a fresh free ntfy account is set up."
+
+
 def resume_with_ntfy_key(session, task_id, key):
     """Resume a watcher paused for ntfy (catchup.pause_unreachable) with the key its page just
     made. Returns (ok, message)."""
@@ -884,6 +908,13 @@ def run_watcher_action(payload, session):
         session.get("sent", {}).clear()
         views = live_views(session)
         return (session,) + views[:2] + (engine_note_html(session), engine_button(), views[3])
+    if action == "ntfyswap":  # their key was nearly used up: their page made a new account's (ntfy_connect.js)
+        ok, msg = swap_ntfy_key(session, task_id, value)
+        if ok:
+            toast(ok, msg)
+        session.get("sent", {}).clear()
+        views = live_views(session)
+        return (session,) + views[:2] + (keep(), keep(), views[3])
     if action == "ntfyresume":  # a paused card's Resume: its page made a free ntfy key (static/ntfy_connect.js)
         toast(*resume_with_ntfy_key(session, task_id, value))
         session.get("sent", {}).clear()

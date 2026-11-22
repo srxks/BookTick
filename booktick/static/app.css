@@ -1001,3 +1001,4 @@ a.bt-btn { text-decoration: none !important; }
 .bt-ntfy-status[data-tone="ok"] { color: var(--bt-ok); font-weight: 600; }
 .bt-ntfy-status[data-tone="err"] { color: var(--bt-err); font-weight: 600; }
 @media (max-width: 640px) { .bt-ntfy-go { flex: 1 1 100%; } }
+.bt-ntfy-left { margin: 4px 0 0 !important; font-size: .78rem; color: var(--bt-muted); }

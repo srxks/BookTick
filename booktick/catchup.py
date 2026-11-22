@@ -143,6 +143,8 @@ def _tell(topic, ids):
 
     results = send_ntfy_notice(topic, NOTE_TITLE, NOTE_BODY, click=PUBLIC_URL or None)
     delivered = any(ok for _, ok, _ in results)
+    if not delivered:  # why, for the admin's engine card (ntfy_status_rows)
+        _state["note_error"] = (time.time(), next((str(detail) for _, ok, detail in results if not ok), "no answer"))
     with tasks_lock:
         for tid in ids:
             task = state["tasks"].get(tid)
@@ -151,3 +153,126 @@ def _tell(topic, ids):
         if delivered:
             save_tasks()
     heard(rate_limited(results), delivered)
+
+
+# ---------------------------------------------------------------------------
+# ntfy's own answer, for the admin's engine card
+# ---------------------------------------------------------------------------
+# How much of ntfy's allowance is left: for this Space's internet address (alerts and notes sent
+# without a key) and for NTFY_NOTE_TOKEN's account. Asked from the Space itself, in the
+# background, at most once a minute, and only while the engine runs (so never from tests).
+STATUS_EVERY = 60
+_status = {"at": 0.0, "busy": False, "space": None, "note": None}
+
+
+def _ask_ntfy():
+    from .alerts import ntfy_account
+    from .config import NTFY_NOTE_TOKEN
+
+    try:
+        for name, token in (("space", None), ("note", NTFY_NOTE_TOKEN)):
+            if name == "note" and not token:
+                _status["note"] = None
+                continue
+            try:
+                _status[name] = ntfy_account(token, timeout=6)
+            except ValueError:
+                _status[name] = {"error": "ntfy didn't accept the key"}
+            except Exception as e:
+                _status[name] = {"error": f"couldn't ask ntfy ({type(e).__name__})"}
+        _status["at"] = time.time()
+    finally:
+        _status["busy"] = False
+
+
+def refresh_status(now=None):
+    """Ask ntfy again in the background, when the last answer is over a minute old."""
+    import threading
+
+    from . import engine
+
+    now = now or time.time()
+    running = engine._thread is not None and engine._thread.is_alive()
+    if not running or _status["busy"] or now - _status["at"] < STATUS_EVERY:
+        return
+    _status["busy"] = True
+    threading.Thread(target=_ask_ntfy, daemon=True, name="booktick-ntfy-status").start()
+
+
+def describe_allowance(info, now=None):
+    if info is None:
+        return "Checking…"
+    if info.get("error"):
+        return info["error"]
+    if info.get("left") is None or not info.get("limit"):
+        return "ntfy didn't say"
+    text = f"{info['left']} of {info['limit']} messages left"
+    reset = info.get("reset_at")
+    if reset:
+        mins = max(0, int((reset - (now or time.time())) // 60))
+        text += f" · resets in {mins // 60} h {mins % 60} min" if mins >= 60 else f" · resets in {mins} min"
+    return text
+
+
+def ntfy_status_rows(now=None):
+    """[(label, value)] for the admin's engine card: what ntfy says is left, and why the last
+    note didn't go (if one didn't). Never waits on ntfy: it shows the last answer."""
+    from .config import NTFY_NOTE_TOKEN
+
+    now = now or time.time()
+    refresh_status(now)
+    rows = [("ntfy, this Space's address", describe_allowance(_status["space"], now))]
+    if NTFY_NOTE_TOKEN:
+        rows.append(("ntfy, note token", describe_allowance(_status["note"], now)))
+    error = _state.get("note_error")
+    if error:
+        mins = int((now - error[0]) // 60)
+        rows.append(("Last note that didn't go", f"{mins} min ago: {error[1]}" if mins else f"just now: {error[1]}"))
+    return rows
+
+
+# Each person's own ntfy allowance (their key), for their watcher card: asked in the background,
+# one key at a time, at most every KEY_EVERY seconds per key, and only while the engine runs.
+KEY_EVERY = 600
+_keys = {}         # key -> {"at": when ntfy was asked, "info": its answer}
+_key_queue = []    # keys waiting to be asked
+_key_worker = {"busy": False}
+
+
+def _ask_keys():
+    from .alerts import ntfy_account
+
+    try:
+        while _key_queue:
+            key = _key_queue.pop(0)
+            try:
+                info = ntfy_account(key, timeout=6)
+            except ValueError:
+                info = {"error": "ntfy doesn't accept this key any more"}
+            except Exception:
+                info = _keys.get(key, {}).get("info")  # keep the last answer
+            _keys[key] = {"at": time.time(), "info": info}
+            time.sleep(1)  # gently: one key a second
+    finally:
+        _key_worker["busy"] = False
+
+
+def key_allowance(key, now=None):
+    """What ntfy last said about this key's account (None until it's been asked). Asks again
+    in the background when that's over KEY_EVERY old. Never waits on ntfy."""
+    import threading
+
+    from . import engine
+
+    if not key:
+        return None
+    now = now or time.time()
+    entry = _keys.get(key)
+    stale = not entry or now - entry["at"] > KEY_EVERY
+    running = engine._thread is not None and engine._thread.is_alive()
+    if stale and running and key not in _key_queue:
+        _key_queue.append(key)
+        if not _key_worker["busy"]:
+            _key_worker["busy"] = True
+            threading.Thread(target=_ask_keys, daemon=True, name="booktick-ntfy-keys").start()
+    return entry["info"] if entry else None

@@ -34,17 +34,19 @@ def ntfy_alone(task):
                 and not (task.get("discord_webhook") or "").strip())
 
 
-def ntfy_account(token, timeout=8):
-    """What ntfy.sh says about a token's account: {"user", "left", "limit", "per"}, any of which
-    can be None. Raises ValueError when ntfy doesn't accept the token."""
-    res = requests.get(NTFY_ACCOUNT_URL, headers={"Authorization": f"Bearer {token}"}, timeout=timeout)
+def ntfy_account(token=None, timeout=8):
+    """What ntfy.sh says about a key's account, or (no key) about whoever is asking, counted by
+    internet address: {"user", "left", "limit", "per", "reset_at"}, any of which can be None.
+    Raises ValueError when ntfy doesn't accept the key."""
+    headers = {"Authorization": f"Bearer {token}"} if token else None
+    res = requests.get(NTFY_ACCOUNT_URL, headers=headers, timeout=timeout)
     if res.status_code in (401, 403):
         raise ValueError("ntfy didn't accept that token")
     res.raise_for_status()
     body = res.json() if res.content else {}
     limits, stats = body.get("limits") or {}, body.get("stats") or {}
     return {"user": body.get("username"), "left": stats.get("messages_remaining"), "limit": limits.get("messages"),
-            "per": limits.get("basis")}
+            "per": limits.get("basis"), "reset_at": stats.get("reset_at")}
 
 
 def send_ntfy_notice(topic, title, message, click=None):
