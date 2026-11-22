@@ -4,6 +4,8 @@
 // watcher so its alerts count against the person's own free ntfy allowance.
 (() => {
   const NTFY = "https://ntfy.sh";
+  // Plain-text bodies (ntfy reads the JSON anyway): the browser then asks ntfy nothing first, which
+  // matters because ntfy turns that question away when the link carries a login (?auth=).
   const b64 = (s) => btoa(unescape(encodeURIComponent(s)));
   const b64url = (s) => b64(s).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
   const why = async (res) => {
@@ -33,14 +35,14 @@
     // ntfy's ?auth=: the Authorization header ("Basic " + base64 of user:pass), base64url'd again.
     const auth = b64url("Basic " + b64(user + ":" + pass));
     const newKey = () => fetch(`${NTFY}/v1/account/token?auth=${auth}`, {
-      method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ label: "BookTick" }),
+      method: "POST", headers: { "Content-Type": "text/plain" }, body: JSON.stringify({ label: "BookTick" }),
     });
     try {
       let res = await newKey();
       let made = false;
       if (res.status === 401) {  // no such account yet (or the wrong password): make it
         const signup = await fetch(`${NTFY}/v1/account`, {
-          method: "POST", headers: { "Content-Type": "application/json" },
+          method: "POST", headers: { "Content-Type": "text/plain" },
           body: JSON.stringify({ username: user, password: pass }),
         });
         if (signup.status === 409) {
