@@ -12,7 +12,7 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 from datetime import timedelta
 
-from . import catchup, district, duplicates, onsale, outbox, release, rows, seatmap, tracker
+from . import catchup, district, duplicates, feedback, onsale, outbox, release, rows, seatmap, tracker
 from .actions import new_token
 from .alerts import alert_links, describe_results, rate_limited, send_seatmap, send_task_notification
 from .config import (ALERT_LOG_KEEP, CINEMA_FLAP_GAP, CITY_LIST_MAX_AGE, CITY_SPREAD_GAP, DATES_TRUSTED_FOR, DAY_END_MARGIN,
@@ -870,6 +870,7 @@ def housekeeping(today):
             changed = True
         catchup.tell_paused(state["tasks"])
         release.tell_far(state["tasks"])  # watchers far from their movie's release: told once
+        feedback.ask(state["tasks"])  # "has BookTick been helpful?", once per person who's had an alert
         rows.keep_only({tid for tid, t in state["tasks"].items() if t.get("status") == "Active" and t.get("rows")})
         if changed:
             save_tasks()

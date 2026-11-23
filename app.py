@@ -15,6 +15,7 @@ from booktick.actions import register as register_actions
 from booktick.guide import GUIDE_HTML
 from booktick.seatmap import register as register_seatmap
 from booktick.share import register as register_share
+from booktick.feedback import register as register_feedback
 from booktick.tracker import register as register_reports
 from booktick.config import (APP_NAME, DEFAULT_CINEMA_LABEL, DEFAULT_CITY, DEFAULT_URL, FORMAT_CHOICES, MAX_ALERTS,
                              MAX_INTERVAL, MIN_INTERVAL, SEATS_MIN_DEFAULT, SEATS_MIN_MAX)
@@ -401,6 +402,7 @@ start_traffic()
 demo.queue(default_concurrency_limit=8).launch(server_name="0.0.0.0", server_port=7860, favicon_path=favicon_file(),
                                                prevent_thread_lock=True)
 register_actions(demo.app)  # the addresses the buttons in alerts call (see booktick/actions.py)
+register_feedback(demo.app)  # "has BookTick been helpful?" answers (see booktick/feedback.py)
 register_seatmap(demo.app)  # seat map images (see booktick/seatmap.py)
 register_reports(demo.app)  # seat tracker reports (see booktick/tracker.py)
 register_share(demo)  # link previews on WhatsApp, Twitter/X and the like (see booktick/share.py)

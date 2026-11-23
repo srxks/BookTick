@@ -7,7 +7,7 @@ import traceback
 from collections import Counter
 from datetime import datetime, timedelta
 
-from . import access, catchup, district, engine, release, seatmap, tracker, traffic, usage
+from . import access, catchup, district, engine, feedback, release, seatmap, tracker, traffic, usage
 from .alerts import cinema_short
 from .rows import row_key, summary as rows_summary
 from .config import (ADMIN_KEY, APP_NAME, APP_TAGLINE, AUTHOR_NAME, DATABASE_URL, GITHUB_AVATAR, GITHUB_URL,
@@ -996,6 +996,23 @@ DEVICE_LINK = (f'<button type="button" class="bt-btn" data-bt-device-link '
                f'{icon("link")}<span>Copy my link</span></button>')
 
 
+def feedback_html(session):
+    """"Has BookTick been helpful?" at the top of Watchers, for someone who has had an alert and
+    hasn't answered (feedback.py). One tap answers it."""
+    owner = (session or {}).get("owner")
+    if not owner:
+        return ""
+    with tasks_lock:
+        mine = feedback.people(state["tasks"]).get(owner) or []
+        due = feedback.should_ask(mine)
+    if not due:
+        return ""
+    return (f'<div class="bt-feedback" role="group" aria-label="{esc(feedback.TITLE)}"><span>{icon("bell")}'
+            f'<b>{esc(feedback.TITLE)}</b></span><span class="bt-feedback-pick">'
+            '<button type="button" class="bt-btn" data-bt-action="feedback-yes" data-bt-id="me">👍 Yes</button>'
+            '<button type="button" class="bt-btn" data-bt-action="feedback-no" data-bt-id="me">👎 No</button></span></div>')
+
+
 def watchers_html(session):
     session = session or {}
     items = access.visible_tasks(session)
@@ -1024,6 +1041,7 @@ def watchers_html(session):
     elif engine.health()["blocked_for"]:
         banner = callout("warn", "District asked us to slow down",
                          "Checks resume in a few minutes. Your watchers are safe and will pick up where they left off.")
+    banner += feedback_html(session)
     topic_filter = ""
     if session.get("admin"):
         body = people_html(items, session)
@@ -1235,6 +1253,9 @@ def engine_note_html(session):
             reader += " · struggling: openings alert without the seat page check"
         rows.append(("Seat reader", reader))
     grid = "".join(f"<div><dt>{k}</dt><dd>{esc(v)}</dd></div>" for k, v in rows)
+    said = feedback.counts(everything)
+    grid += (f'<div><dt>Helpful?</dt><dd>👍 {said["yes"]} yes · 👎 {said["no"]} no · {said["asked"]} asked, no answer yet'
+             f' · {said["waiting"]} still to ask (people who&#39;ve had an alert)</dd></div>')
     delay = to_int(state.get("priority_delay")) or 0
     people_first = len({t.get("owner") for t in everything if t.get("priority") and t.get("owner")})
     options = "".join(f'<option value="{n}"{" selected" if n == delay else ""}>{f"{n} s" if n else "Off"}</option>'

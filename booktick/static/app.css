@@ -1053,3 +1053,11 @@ a.bt-btn { text-decoration: none !important; }
 .bt-rows-screenbar { margin: 6px 0 0 22px; padding-bottom: 3px; border-bottom: 3px solid var(--bt-line);
   border-radius: 0 0 50% 50% / 0 0 10px 10px; text-align: center; font-size: .62rem; letter-spacing: .25em;
   text-transform: uppercase; color: var(--bt-muted); }
+
+/* "Has BookTick been helpful?" (feedback.py) at the top of Watchers */
+.bt-feedback { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px 16px;
+  margin: 0 0 14px; padding: 12px 14px; border-radius: var(--bt-radius); border: 1px solid var(--bt-line);
+  background: var(--bt-surface); }
+.bt-feedback > span:first-child { display: inline-flex; align-items: center; gap: 8px; color: var(--bt-text); }
+.bt-feedback-pick { display: inline-flex; gap: 8px; }
+.bt-feedback-pick .bt-btn { min-width: 84px; justify-content: center; }

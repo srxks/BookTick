@@ -63,8 +63,10 @@ def warning(task):
 def tell_far(tasks, now=None):
     """Tell each open watcher far from its movie's release, once, on its own alert channels (for
     watchers made before the form warned). Call with tasks_lock held; the notes go in the background."""
-    from . import outbox
+    from . import engine, outbox
 
+    if engine._thread is None or not engine._thread.is_alive():
+        return  # only the running app sends notes (never a test)
     now = now or time.time()
     for tid, task in tasks.items():
         if task.get("kind") == "tracker" or task.get("status") not in ("Active", "Paused"):

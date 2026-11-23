@@ -14,7 +14,7 @@ from datetime import timedelta
 import gradio as gr
 
 from . import access, district, duplicates, engine, tracker, traffic
-from . import release, rows as seat_rows
+from . import feedback, release, rows as seat_rows
 from .actions import new_token
 from .names import name_for
 from .alerts import describe_results, ntfy_account, ntfy_alone, sample_shows, send_task_notification
@@ -1022,6 +1022,13 @@ def run_watcher_action(payload, session):
         session.get("sent", {}).clear()
         views = live_views(session)
         return (session,) + views[:2] + (engine_note_html(session), engine_button(), views[3])
+    if action == "feedback":  # "Has BookTick been helpful?" at the top of their Watchers
+        if session.get("owner"):
+            ok, msg = feedback.record(session["owner"], value, "website", by_owner=True)
+            toast(ok, msg)
+        session.get("sent", {}).clear()
+        views = live_views(session)
+        return (session,) + views[:2] + (keep(), keep(), views[3])
     if action == "priodelay":  # Settings: how long everyone else waits behind priority people (the admin only)
         n = to_int(value)
         if session.get("admin") and n is not None and 0 <= n <= 600:
