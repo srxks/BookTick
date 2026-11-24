@@ -7,11 +7,16 @@ ntfy alert was turned away is marked owed (ntfy_owed). From the engine's houseke
 minute (arm):
 
 - an owed watcher whose bookings are no longer open is let off: there's nothing true to say
-  (when they reopen, its own alert says so);
+  (when they reopen, its own alert says so); so is one owed longer than MAX_AGE (bookings open
+  "now" hours later is news to nobody);
 - otherwise a few owed watchers are armed (catchup): at their next check that finds seats, the
   engine sends one alert with what's open then, to ntfy only (their other channels got the
   first one). If those get through, every other owed watcher is armed; if ntfy turns them away
   again, nothing more is tried for WAIT seconds.
+
+Only ntfy refusing an alert for too many messages makes a watcher owed (engine.note_ntfy), and
+the debt is cleared as soon as its catch-up is decided (engine.check_task): if ntfy refuses that
+too, it's owed again. (A catch-up held back behind priority people used to be decided twice.)
 """
 import time
 
@@ -20,14 +25,9 @@ from .core import add_log
 PROBES = 3       # owed watchers tried first, before ntfy is known to take alerts again
 WAIT = 900       # after ntfy turns an alert away, wait this long before trying again
 STALE = 600      # an armed watcher that hasn't sent by then (no check found seats) is armed again later
+MAX_AGE = 3 * 3600  # a catch-up still owed after this long isn't sent at all
 
-_state = {"blocked_until": 0.0, "taking": False, "migrated": False}
-
-
-def owed_before(task):
-    """A watcher whose last alert failed before watchers were marked owed (this version)."""
-    log = task.get("alert_log") or []
-    return bool(task.get("ntfy_topic") and log and log[-1].get("ok") is False and task.get("phase") == "open")
+_state = {"blocked_until": 0.0, "taking": False}
 
 
 def arm(tasks, now=None):
@@ -35,18 +35,13 @@ def arm(tasks, now=None):
     Returns True when a watcher's saved state changed."""
     now = now or time.time()
     changed = False
-    if not _state["migrated"]:
-        _state["migrated"] = True
-        for task in tasks.values():
-            if task.get("status") == "Active" and not task.get("ntfy_owed") and owed_before(task):
-                task["ntfy_owed"] = log_time(task)
-                changed = True
     owed = []
     for task in tasks.values():
         if not task.get("ntfy_owed"):
             continue
-        if task.get("status") != "Active" or not task.get("ntfy_topic") or task.get("phase") != "open":
-            task.pop("ntfy_owed", None)  # nothing true to send now
+        if (task.get("status") != "Active" or not task.get("ntfy_topic") or task.get("phase") != "open"
+                or now - float(task["ntfy_owed"]) > MAX_AGE):
+            task.pop("ntfy_owed", None)  # nothing true (or timely) to send now
             task.pop("catchup", None)
             changed = True
         else:

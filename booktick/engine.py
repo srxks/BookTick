@@ -371,6 +371,7 @@ def check_task(task, page, date, place, shows, send=True):
         if event is None and task.get("catchup") and phase == "open" and open_now:
             event, alert_shows = "catchup", open_now  # an alert ntfy turned away, sent again (catchup.py)
             task.pop("catchup", None)
+            task.pop("ntfy_owed", None)  # paid now, even if it waits behind priority people; owed again if refused
             task["reminders_left"] = 0  # one is enough: no reminders after it
 
         current = seat_counts(matched)
