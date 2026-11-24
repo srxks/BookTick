@@ -38,6 +38,8 @@ state = {
     "interval_sec": DEFAULT_INTERVAL,
     "seatmaps": SEATMAPS,  # seat maps after alerts (Settings, for the admin)
     "priority_delay": PRIORITY_DELAY,  # seconds everyone else waits behind priority people (Settings)
+    "admin_channels": {"ntfy": [], "telegram": [], "discord": []},  # the admin's health alerts (health.py)
+    "last_check_ts": None,  # when a District page last loaded (the health watchdog)
     "check_count": 0,
     "last_check_time": None,
     "logs": [],

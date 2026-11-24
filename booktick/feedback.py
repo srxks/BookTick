@@ -65,6 +65,19 @@ def counts(tasks):
     return out
 
 
+def ask_again(tasks):
+    """Put everyone who was asked and hasn't answered back in line (ask sends it, a few a minute).
+    Call with tasks_lock held. Returns how many people."""
+    again = 0
+    for watchers in people(tasks).values():
+        if answer_of(watchers) is None and any(w.get("feedback_asked") for w in watchers):
+            for w in watchers:
+                w.pop("feedback_asked", None)
+                w.pop("feedback_asking", None)
+            again += 1
+    return again
+
+
 def record(token_or_owner, answer, via, by_owner=False):
     """Save someone's answer on all their watchers. (ok, message for them)."""
     from .actions import find

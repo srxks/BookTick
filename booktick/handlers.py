@@ -14,7 +14,7 @@ from datetime import timedelta
 import gradio as gr
 
 from . import access, district, duplicates, engine, tracker, traffic
-from . import feedback, release, rows as seat_rows
+from . import channels, feedback, health, release, rows as seat_rows, settings
 from .actions import new_token
 from .names import name_for
 from .alerts import describe_results, ntfy_account, ntfy_alone, sample_shows, send_task_notification
@@ -148,7 +148,8 @@ def admin_controls(session):
             gr.update(visible=admin),                                   # sign-out button
             gr.update(visible=admin),                                   # clear log button
             gr.update(visible=admin),                                   # traffic panel
-            gr.update(visible=admin))                                   # Seat tracker tab
+            gr.update(visible=admin),                                   # Seat tracker tab
+            gr.update(visible=admin))                                   # your health alerts
 
 
 def engine_button(session=None):
@@ -1022,6 +1023,14 @@ def run_watcher_action(payload, session):
         session.get("sent", {}).clear()
         views = live_views(session)
         return (session,) + views[:2] + (engine_note_html(session), engine_button(), views[3])
+    if action == "feedbackagain":  # Settings: ask the people who haven't answered once more (the admin only)
+        if session.get("admin"):
+            with tasks_lock:
+                n = feedback.ask_again(state["tasks"])
+                save_tasks()
+            add_log(f"🗳️ Asking {plural(n, 'person')} again whether BookTick has been helpful.", owners=())
+            toast(True, f"Asking {n} {'person' if n == 1 else 'people'} again, {feedback.ASK_PER_MINUTE} a minute.")
+        return (session, keep(), keep(), engine_note_html(session), keep(), keep())
     if action == "feedback":  # "Has BookTick been helpful?" at the top of their Watchers
         if session.get("owner"):
             ok, msg = feedback.record(session["owner"], value, "website", by_owner=True)
@@ -1033,6 +1042,7 @@ def run_watcher_action(payload, session):
         n = to_int(value)
         if session.get("admin") and n is not None and 0 <= n <= 600:
             state["priority_delay"] = n
+            settings.save()
             add_log(f"⭐ Everyone else's alerts now wait {n} s behind priority people." if n
                     else "⭐ Priority head start off: everyone is alerted at once.", owners=())
             toast(True, f"Priority head start: {n} seconds." if n else "Priority head start off.")
@@ -1048,6 +1058,7 @@ def run_watcher_action(payload, session):
     if action == "seatmaps":  # Settings: seat maps after alerts, on or off (the admin only)
         if session.get("admin"):
             state["seatmaps"] = not state.get("seatmaps")
+            settings.save()
             add_log(f"🗺️ Seat maps after alerts turned {'on' if state['seatmaps'] else 'off'}.", owners=())
             toast(True, f"Seat maps after alerts are {'on' if state['seatmaps'] else 'off'}.")
         return (session, keep(), keep(), engine_note_html(session), keep(), keep())
@@ -1110,10 +1121,101 @@ def send_test(task, session):
     cinemas = task_cinemas(task) if task.get("scope") != "city" else []
     results = send_task_notification(task, sample_shows(cinemas[0]["url"] if cinemas else None, place), place, test=True)
     summary = describe_results(results)
+    if task.get("id"):
+        channels.after_send(task["id"], results)  # a channel fixed (or still broken) shows on its card now
     add_log(f"🧪 [{task.get('user_label')}] test alert: {summary}", (task.get("owner"),))
     if results and all(ok for _, ok, _ in results):
         return True, f"Test alert sent: {summary}"
     return False, f"Some test alerts failed: {summary}"
+
+
+# ---------------------------------------------------------------------------
+# The admin's health alerts (health.py): where they go, set in Settings → Admin
+# ---------------------------------------------------------------------------
+def topics_list(text):
+    """'a, b' or one per line -> ['a', 'b'], each a valid ntfy topic, or raises ValueError."""
+    topics = [t.strip() for t in re.split(r"[,\s]+", str(text or "")) if t.strip()]
+    bad = [t for t in topics if not re.fullmatch(r"[A-Za-z0-9_-]{1,64}", t)]
+    if bad:
+        raise ValueError(f"“{bad[0]}” isn't an ntfy topic: use letters, numbers, - and _ only.")
+    return list(dict.fromkeys(topics))
+
+
+def admin_alerts_form(session):
+    """The panel's fields as saved (a bot token or webhook only as SAVED, never sent back)."""
+    session = session or {}
+    if not session.get("admin"):
+        return "", "", "", "", ""
+    ch = state.get("admin_channels") or {}
+    tg = (ch.get("telegram") or [{}])[0]
+    hook = (ch.get("discord") or [""])[0]
+    return (", ".join(ch.get("ntfy") or []), SAVED if tg.get("token") else "", tg.get("chat") or "",
+            f"{SAVED} …{hook[-4:]}" if hook else "", admin_alerts_note())
+
+
+def admin_alerts_note(message=""):
+    ch = state.get("admin_channels") or {}
+    places = ([f"ntfy {', '.join(ch.get('ntfy'))}"] if ch.get("ntfy") else []) + \
+             (["Telegram"] if ch.get("telegram") else []) + (["Discord"] if ch.get("discord") else [])
+    now = (f"Going to: {esc(' · '.join(places))}." if places
+           else "Not set up yet: add at least one place, then Save.")
+    return (message or "") + hint(now)
+
+
+def read_admin_alerts(ntfy_text, tg_token, tg_chat, discord):
+    """The panel's fields -> admin_channels, keeping a saved token or webhook shown as SAVED."""
+    saved = state.get("admin_channels") or {}
+    tg_token = str(tg_token or "").strip()
+    if tg_token.startswith(SAVED):
+        tg_token = ((saved.get("telegram") or [{}])[0]).get("token") or ""
+    discord = str(discord or "").strip()
+    if discord.startswith(SAVED):
+        discord = (saved.get("discord") or [""])[0]
+    tg_chat = str(tg_chat or "").strip()
+    if bool(tg_token) != bool(tg_chat):
+        raise ValueError("For Telegram, fill in both the bot token and the chat id (or neither).")
+    if tg_token and not re.fullmatch(r"\d{5,}:[A-Za-z0-9_-]{20,}", tg_token):
+        raise ValueError("That doesn't look like a Telegram bot token (it's like 123456789:AAH…).")
+    if discord and not re.match(r"https://(?:\w+\.)?discord(?:app)?\.com/api/webhooks/", discord):
+        raise ValueError("That isn't a Discord webhook link (it starts with https://discord.com/api/webhooks/).")
+    return settings.admin_channels({"ntfy": topics_list(ntfy_text),
+                                    "telegram": [{"token": tg_token, "chat": tg_chat}] if tg_token else [],
+                                    "discord": [discord] if discord else []})
+
+
+def save_admin_alerts(session, ntfy_text, tg_token, tg_chat, discord):
+    session = session or {}
+    if not session.get("admin"):
+        return (callout("err", "Admin only", "Unlock admin first."),) + (keep(),) * 4
+    try:
+        channels_now = read_admin_alerts(ntfy_text, tg_token, tg_chat, discord)
+    except ValueError as e:
+        return (callout("err", "Check that", esc(str(e))),) + (keep(),) * 4
+    state["admin_channels"] = channels_now
+    settings.save()
+    add_log("🔔 The admin's health alerts were updated.", owners=())
+    form = admin_alerts_form(session)
+    return (admin_alerts_note(callout("ok", "Saved", "BookTick tells you here when something needs a look.")),) + form[:4]
+
+
+def test_admin_alerts(session, ntfy_text, tg_token, tg_chat, discord):
+    session = session or {}
+    if not session.get("admin"):
+        return callout("err", "Admin only", "Unlock admin first.")
+    try:
+        channels_now = read_admin_alerts(ntfy_text, tg_token, tg_chat, discord)
+    except ValueError as e:
+        return callout("err", "Check that", esc(str(e)))
+    if not health.targets(channels_now):
+        return callout("warn", "Nowhere to send it", "Add an ntfy topic, Telegram or Discord first.")
+    results = health.send_now("🔔 BookTick health alerts work",
+                              ["This is where BookTick tells you when something needs a look: a restart, District "
+                               "refusing requests, checks stopping, ntfy turning alerts away, or people's alerts "
+                               "not reaching them."], channels_now)
+    summary = esc(describe_results(results))
+    if all(ok for _, ok, _ in results):
+        return admin_alerts_note(callout("ok", "Test sent. Check your phone.", summary))
+    return admin_alerts_note(callout("warn", "Some didn't go through", summary))
 
 
 def flip_engine():
@@ -1141,6 +1243,7 @@ def change_interval(val, session):
     if not session.get("admin"):
         return engine_note_html(session), gr.update(value=state["interval_sec"]), keep()
     state["interval_sec"] = max(MIN_INTERVAL, min(MAX_INTERVAL, int(val)))
+    settings.save()
     engine.reset_page_timers()
     add_log(f"⏱️ Check interval set to {state['interval_sec']}s.", owners=())
     toast(True, f"Checking every {state['interval_sec']} seconds.")

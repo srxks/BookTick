@@ -7,7 +7,7 @@ import traceback
 from collections import Counter
 from datetime import datetime, timedelta
 
-from . import access, catchup, district, engine, feedback, release, seatmap, tracker, traffic, usage
+from . import access, catchup, channels, district, engine, feedback, release, seatmap, tracker, traffic, usage
 from .alerts import cinema_short
 from .rows import row_key, summary as rows_summary
 from .config import (ADMIN_KEY, APP_NAME, APP_TAGLINE, AUTHOR_NAME, DATABASE_URL, GITHUB_AVATAR, GITHUB_URL,
@@ -140,7 +140,7 @@ TELEGRAM_STEPS = (
     "<li>Tap <b>Send test alert</b> below and check it arrives.</li>"
     "</ol>"
 )
-NTFY_NOTE = ('<p class="bt-hint">Just your topic: BookTick sets up a free ntfy account for you when you send a test or '
+NTFY_NOTE = ('<p class="bt-hint bt-hint-end">Just your topic: BookTick sets up a free ntfy account for you when you send a test or '
              "save, so your alerts always get through.</p>")
 # A line static/ntfy_connect.js fills in while it sets ntfy up ("Setting up ntfy for you…").
 NTFY_CONNECT = '<p class="bt-ntfy-status" data-bt-ntfy-status aria-live="polite"></p>'
@@ -150,9 +150,13 @@ def phone_tip_html(test_button_id, app="ntfy"):
     """Under the alert app's fields: phones can hold alerts back to save battery, so send a test
     first. Its link presses the form's own Send test alert button (see data-bt-press in app.js)."""
     sound = " Open your bot's chat → its name → Notifications to pick a loud sound." if app == "Telegram" else ""
+    # ntfy's Android app can keep a connection open for a topic, so alerts arrive the moment
+    # they're sent even when the phone is idle (a little more battery, and an always-on notification).
+    instant = ("<br><b>Fastest on Android:</b> tick <b>Instant delivery</b> when you subscribe (or open the topic "
+               "→ ⋮). A bit more battery, but no delay." if app == "ntfy" else "")
     return callout(
         "info", "Phones can mute alerts to save battery",
-        f"<b>Android:</b> Settings → Apps → {app} → Battery → Unrestricted<br>"
+        f"<b>Android:</b> Settings → Apps → {app} → Battery → Unrestricted{instant}<br>"
         f"<b>iPhone:</b> Settings → Notifications → {app} → Allow, and let it through Focus.{sound}<br>"
         f'<button type="button" class="bt-link bt-tip-test" data-bt-press="{test_button_id}">'
         f'Send a test alert first{icon("arrow")}</button> and check it pops up.',
@@ -432,7 +436,9 @@ def status_html(session):
     else:
         engine_value = (f'<span class="bt-live {"on" if running else "off"}"></span>'
                         f'{"Running" if running else "Paused"}')
-        engine_sub = f"Every {state['interval_sec']}s · {plural(state['check_count'], 'check')}"
+        pages = engine.health().get("pages") or 0
+        engine_sub = (f"{plural(pages, 'District page')} every {state['interval_sec']} s" if pages
+                      else f"Every {state['interval_sec']} s")
     toggle = ""
     if admin:
         toggle = (f'<button type="button" class="bt-mini" data-bt-action="engine" '
@@ -499,14 +505,27 @@ def channel_chips(task, detailed=False):
 
 def channel_chip_list(task, detailed=False):
     names = channel_names(task)
+    broken = task.get("channel_problems") or {}
+    cls = lambda n: "bt-chan broken" if n in broken else "bt-chan"  # noqa: E731
     if not detailed:
-        return [f'<span class="bt-chan">{n}</span>' for n in names]
+        return [f'<span class="{cls(n)}">{n}</span>' for n in names]
     where = {
         "ntfy": task.get("ntfy_topic") or "",
         "Telegram": f"chat {task.get('telegram_chat_id') or ''}",
         "Discord": f"webhook …{str(task.get('discord_webhook') or '')[-4:]}",
     }
-    return [f'<span class="bt-chan">{n} · <code>{esc(where[n])}</code></span>' for n in names]
+    return [f'<span class="{cls(n)}">{n} · <code>{esc(where[n])}</code></span>' for n in names]
+
+
+def channel_problems_html(task):
+    """On a watcher's card: each of its channels that can't reach its person, and why (channels.py)."""
+    broken = task.get("channel_problems") or {}
+    if not broken:
+        return ""
+    lines = "".join(f'<li><b>{esc(channel)} isn&#39;t reaching you:</b> {esc(p.get("why") or "it was refused")}.</li>'
+                    for channel, p in broken.items())
+    return (f'<div class="bt-chan-problem" role="alert">{icon("alert")}<div><ul>{lines}</ul>'
+            '<span>Tap <b>Edit</b> to fix it, then <b>Send test alert</b>.</span></div></div>')
 
 
 def slots_label(slots):
@@ -898,6 +917,7 @@ def full_watcher_card(task_id, t, session):
   {last_html}
   {paused_note}
   <div class="bt-chans">{icon("bell")}{channel_chips(t, detailed=bool(session.get("admin") or mine))}</div>
+  {channel_problems_html(t) if live else ""}
   {seats_min_html(task_id, t) if status != "Expired" else ""}
   {admin_meta(task_id, t) if session.get("admin") else ""}
   <div class="bt-actions">{"".join(actions)}</div>
@@ -1068,15 +1088,58 @@ def watchers_html(session):
 </div>"""
 
 
+def movie_key(t):
+    """A watcher's movie as the admin's movie filter knows it (data-movie)."""
+    return " ".join(str(t.get("movie_filter") or "").lower().split()) or "(any movie)"
+
+
+def place_keys(t):
+    """Where a watcher looks, as the admin's theatre filter knows it: its cinemas' District ids,
+    and "city:<city>" for a city-wide one (data-cinemas)."""
+    keys = [district.cinema_id_from_url(c["url"]) or c["url"] for c in task_cinemas(t)]
+    if t.get("scope") == "city" and t.get("city"):
+        keys.append(f"city:{t['city']}")
+    return keys
+
+
+def people_label(people, watchers):
+    return (f"{people} {'person' if people == 1 else 'people'}"
+            + (f" · {plural(watchers, 'watcher')}" if watchers != people else ""))
+
+
 def topic_filter_html(items):
-    """The admin's 'Filter by ntfy topic' box: it shows only watchers whose topic has what's typed
-    (static/app.js), and suggests every topic in use, most used first."""
+    """The admin's filters (static/app.js), each narrowing the list: an ntfy topic box (every topic
+    in use suggested), and the theatres and movies being watched. The theatre and movie lists say
+    how many people have a running or paused watcher on each, most first."""
     topics = Counter((t.get("ntfy_topic") or "").strip().lower() for _, t in items if (t.get("ntfy_topic") or "").strip())
     options = "".join(f'<option value="{esc(topic)}">{plural(n, "watcher")}</option>' for topic, n in topics.most_common())
+    live = [t for _, t in items if t.get("status") in ("Active", "Paused") and not tracker.is_tracker(t)]
+    places, movies = {}, {}  # key -> [name, people, watchers]
+    for t in live:
+        names = {district.cinema_id_from_url(c["url"]) or c["url"]: engine.cinema_label(c) for c in task_cinemas(t)}
+        if t.get("scope") == "city" and t.get("city"):
+            names[f"city:{t['city']}"] = f"Any cinema in {district.city_label(t['city'])}"
+        for key, name in names.items():
+            places.setdefault(key, [name, set(), 0])
+            places[key][1].add(t.get("owner"))
+            places[key][2] += 1
+        key = movie_key(t)
+        movies.setdefault(key, [t.get("movie_filter") or "Any movie", set(), 0])
+        movies[key][1].add(t.get("owner"))
+        movies[key][2] += 1
+
+    def picker(kind, label, found):
+        ranked = sorted(found.items(), key=lambda kv: (-len(kv[1][1]), kv[1][0].lower()))
+        opts = "".join(f'<option value="{esc(key)}">{esc(shorten(name, 48))} · {people_label(len(who), n)}</option>'
+                       for key, (name, who, n) in ranked)
+        return (f'<label class="bt-topic-filter bt-pick-filter" title="Show only watchers on this {kind}">'
+                f'<select data-bt-filter-{kind} aria-label="{label}"><option value="">{label}</option>{opts}</select>'
+                f'{icon("chevron-down")}</label>')
     return (f'<label class="bt-topic-filter" title="Show only watchers whose ntfy topic has this">{icon("search")}'
             f'<input type="search" list="bt-topics" placeholder="Filter by ntfy topic" autocomplete="off" '
             f'spellcheck="false" data-bt-topic-filter aria-label="Filter by ntfy topic"></label>'
-            f'<datalist id="bt-topics">{options}</datalist>')
+            f'<datalist id="bt-topics">{options}</datalist>'
+            + picker("theatre", "Every theatre", places) + picker("movie", "Every movie", movies))
 
 
 # --- The admin's view: everyone's watchers, one compact group per person --------
@@ -1107,13 +1170,15 @@ def watcher_row(task_id, t, session):
     sent = to_int(t.get("alert_count")) or 0
     # Paused until ntfy is set up: open, so its note and one-tap Resume are right there.
     opened = " open" if status == "Paused" and t.get("paused_for") == "ntfy_token" else ""
-    topic = esc((t.get("ntfy_topic") or "").strip().lower())  # for the admin's topic filter (app.js)
+    topic = esc((t.get("ntfy_topic") or "").strip().lower())  # for the admin's filters (app.js)
+    places = esc("|" + "|".join(place_keys(t)) + "|")
     return f"""
-<details class="bt-wrow" data-group="{group}" data-topic="{topic}"{opened}>
+<details class="bt-wrow" data-group="{group}" data-topic="{topic}" data-cinemas="{places}" data-movie="{esc(movie_key(t))}"{opened}>
   <summary>
     {poster_html(t.get("movie_filter"), "bt-wrow-poster")}
     <span class="bt-badge s-{tone}">{label}</span>
     <span class="bt-wrow-main"><b>{esc(watcher_title(t))}</b><small>{line}</small></span>
+    {f'<span class="bt-wrow-warn" title="An alert channel can&#39;t reach this person">{icon("alert")}</span>' if t.get("channel_problems") and status in ("Active", "Paused") else ""}
     <span class="bt-wrow-meta" title="Alerts sent">{icon("bell")}{sent}</span>
     {icon("chevron-down", "bt-wrow-chev")}
   </summary>
@@ -1254,15 +1319,27 @@ def engine_note_html(session):
         rows.append(("Seat reader", reader))
     grid = "".join(f"<div><dt>{k}</dt><dd>{esc(v)}</dd></div>" for k, v in rows)
     said = feedback.counts(everything)
+    again = ""
+    if said["asked"]:
+        again = (f' · <button type="button" class="bt-link" data-bt-action="feedbackagain" data-bt-id="all" '
+                 f'data-bt-confirm-title="Ask again?" data-bt-confirm-ok="Ask again" data-bt-confirm="The '
+                 f'{said["asked"]} people who were asked and haven&#39;t answered get the question once more, '
+                 f'{feedback.ASK_PER_MINUTE} a minute.">Ask the {said["asked"]} again</button>')
+    broken_w, broken_p = channels.summary(everything)
+    grid += (f'<div><dt>Alert channels</dt><dd>' + (f'{plural(broken_w, "watcher")} ({broken_p} '
+             f'{"person" if broken_p == 1 else "people"}) {"has" if broken_w == 1 else "have"} a channel that can&#39;t '
+             f'reach them · marked ⚠ in Watchers' if broken_w else 'All reaching their people, as far as BookTick knows')
+             + '</dd></div>')
     grid += (f'<div><dt>Helpful?</dt><dd>👍 {said["yes"]} yes · 👎 {said["no"]} no · {said["asked"]} asked, no answer yet'
-             f' · {said["waiting"]} still to ask (people who&#39;ve had an alert)</dd></div>')
+             f' · {said["waiting"]} still to ask (people who&#39;ve had an alert){again}</dd></div>')
     delay = to_int(state.get("priority_delay")) or 0
     people_first = len({t.get("owner") for t in everything if t.get("priority") and t.get("owner")})
     options = "".join(f'<option value="{n}"{" selected" if n == delay else ""}>{f"{n} s" if n else "Off"}</option>'
                       for n in sorted(set(PRIORITY_DELAY_CHOICES) | {delay}))
-    grid += (f'<div><dt>Priority head start</dt><dd><span class="bt-seatsmin-pick"><select data-bt-pick="priodelay" '
-             f'data-bt-id="all" aria-label="Priority head start">{options}</select>{icon("chevron-down")}</span> · '
-             f'{people_first} priority {"person" if people_first == 1 else "people"} (⭐ on a watcher card)</dd></div>')
+    grid += (f'<div><dt>Priority head start</dt><dd class="bt-health-line"><span class="bt-health-pick">'
+             f'<select data-bt-pick="priodelay" data-bt-id="all" aria-label="Priority head start">{options}</select>'
+             f'{icon("chevron-down")}</span><span>{people_first} priority {"person" if people_first == 1 else "people"}'
+             f' · ⭐ on a watcher card</span></dd></div>')
     on = state.get("seatmaps")
     grid += (f'<div><dt>Seat maps after alerts</dt><dd>{"On" if on else "Off"} · <button type="button" class="bt-link" '
              f'data-bt-action="seatmaps" data-bt-id="all">Turn {"off" if on else "on"}</button></dd></div>')

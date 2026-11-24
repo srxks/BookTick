@@ -27,6 +27,9 @@
 
 .gradio-container { max-width: 1200px !important; margin: 0 auto !important; }
 .bt-hidden { display: none !important; }
+/* Gradio wraps form fields in a .form box; one holding only hidden fields would still take the
+   column's spacing on both sides (the gap under the ntfy topic's note), so it goes too. */
+.form:not(:has(> :not(.bt-hidden))) { display: none !important; }
 .bt-i { width: 1em; height: 1em; flex: none; fill: none; stroke: currentColor; stroke-width: 2;
         stroke-linecap: round; stroke-linejoin: round; }
 /* Gradio colours the shapes inside an svg with the text colour; icons take the colour of where they sit. */
@@ -169,6 +172,8 @@ html.bt-booting .bt-dir .icon-wrap::before {
   border: 1px solid var(--bt-line) !important; border-radius: var(--bt-radius) !important; box-shadow: var(--bt-shadow); }
 .bt-step .form { gap: 14px !important; border: none !important; background: transparent !important; box-shadow: none !important; overflow: visible !important; }
 .bt-step .form > .block, .bt-step > .block { padding: 0 !important; border: none !important; background: transparent !important; box-shadow: none !important; }
+/* …except the fold-out sections, which keep their dashed outline wherever they sit. */
+.bt-step .block.bt-accordion { border: 1px dashed var(--bt-line) !important; border-radius: 12px !important; }
 .bt-step .row { gap: 14px !important; }
 .bt-step-head { display: flex; align-items: flex-start; gap: 12px; }
 .bt-step-num { width: 32px; height: 32px; flex: none; display: grid; place-items: center; border-radius: 10px;
@@ -298,6 +303,7 @@ html.bt-booting .bt-dir .icon-wrap::before {
 .bt-accordion > .label-wrap:hover { color: var(--bt-text); }
 .bt-accordion > div:not(.label-wrap) { padding: 0 14px 14px !important; }
 .bt-hint { margin: 0 0 10px !important; font-size: .86rem; color: var(--bt-muted); }
+.bt-hint.bt-hint-end { margin-bottom: 0 !important; }  /* a hint that ends its block (the ntfy note) */
 .bt-hint b { color: var(--bt-text); }
 .bt-steps-mini { display: grid; gap: 5px; padding-left: 20px !important; line-height: 1.5; }
 .bt-steps-mini li { margin: 0 !important; padding-left: 2px; }
@@ -979,7 +985,7 @@ a.bt-btn { text-decoration: none !important; }
 .bt-fmt-chip:focus-visible { outline: none !important; box-shadow: 0 0 0 3px var(--bt-hot-bg), 0 0 0 1px var(--bt-brand) !important; }
 
 /* ---------- under the ntfy topic: phones can mute alerts, so test first ---------- */
-.bt-tip { margin-top: 10px; font-size: .84rem; line-height: 1.6; }
+.bt-tip { margin-top: 0; font-size: .84rem; line-height: 1.6; }  /* the column's own spacing is enough */
 .bt-tip .bt-callout-title { font-size: .88rem; }
 .bt-tip-test { margin: 2px 0 0 !important; font-weight: 750 !important; color: var(--bt-brand) !important; }
 .bt-tip-test * { color: inherit !important; }
@@ -1061,3 +1067,35 @@ a.bt-btn { text-decoration: none !important; }
 .bt-feedback > span:first-child { display: inline-flex; align-items: center; gap: 8px; color: var(--bt-text); }
 .bt-feedback-pick { display: inline-flex; gap: 8px; }
 .bt-feedback-pick .bt-btn { min-width: 84px; justify-content: center; }
+
+/* The admin's theatre and movie filters, beside the topic box */
+.bt-pick-filter { position: relative; padding-right: 30px; }
+.bt-pick-filter select { appearance: none; -webkit-appearance: none; flex: 1; min-width: 0; border: 0; outline: 0;
+  background: transparent; font: inherit; font-size: .88rem; color: var(--bt-text); padding: 0; cursor: pointer;
+  text-overflow: ellipsis; }
+.bt-pick-filter select option { color: var(--bt-text); background: var(--bt-surface); }
+.bt-pick-filter .bt-i { position: absolute; right: 11px; pointer-events: none; }
+
+/* An alert channel that can't reach its person (channels.py) */
+.bt-chan.broken { color: var(--bt-err); border-color: color-mix(in srgb, var(--bt-err) 45%, transparent);
+  background: var(--bt-err-bg); }
+.bt-chan-problem { display: flex; align-items: flex-start; gap: 10px; padding: 10px 12px; border-radius: 12px;
+  background: var(--bt-err-bg); color: var(--bt-text); font-size: .82rem; line-height: 1.45; }
+.bt-chan-problem > .bt-i { color: var(--bt-err); font-size: 16px; margin-top: 2px; }
+.bt-chan-problem ul { margin: 0 0 4px; padding: 0; list-style: none; }
+.bt-chan-problem li b { color: var(--bt-err); }
+.bt-chan-problem span { color: var(--bt-muted); }
+.bt-wrow-warn { display: inline-flex; font-size: 15px; flex: none; }
+.bt-wrow-warn, .bt-wrow-warn .bt-i { color: var(--bt-err) !important; }
+
+/* A choice inside the admin's engine card (the priority head start) */
+.bt-health dd.bt-health-line { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; }
+.bt-health-pick { position: relative; display: inline-flex; flex: none; }
+.bt-health-pick select { appearance: none !important; -webkit-appearance: none !important; margin: 0 !important;
+  padding: 4px 28px 4px 11px !important; border-radius: 999px !important; border: 1px solid var(--bt-line) !important;
+  background: var(--bt-surface) !important; color: var(--bt-text) !important; font: inherit !important;
+  font-weight: 700 !important; line-height: 1.3 !important; cursor: pointer; box-shadow: none !important; }
+.bt-health-pick select:focus-visible { outline: 2px solid var(--bt-brand); outline-offset: 1px; }
+.bt-health-pick > .bt-i { position: absolute; right: 10px; top: 50%; transform: translateY(-50%); font-size: 12px;
+  color: var(--bt-muted); pointer-events: none; }
+.bt-health-line > span:last-child { font-size: .84rem; font-weight: 500; color: var(--bt-muted); }

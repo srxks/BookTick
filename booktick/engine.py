@@ -12,7 +12,8 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 from datetime import timedelta
 
-from . import catchup, district, duplicates, feedback, onsale, outbox, release, rows, seatmap, tracker
+from . import catchup, channels, district, duplicates, feedback, onsale, outbox, release, rows, seatmap, tracker
+from . import health as admin_health  # engine.health() is the engine's own numbers
 from .actions import new_token
 from .alerts import alert_links, describe_results, rate_limited, send_seatmap, send_task_notification
 from .config import (ALERT_LOG_KEEP, CINEMA_FLAP_GAP, CITY_LIST_MAX_AGE, CITY_SPREAD_GAP, DATES_TRUSTED_FOR, DAY_END_MARGIN,
@@ -503,6 +504,9 @@ def deliver(snapshot, event, record, alert_shows, place_name, max_alerts, reason
                                      max_alerts=max_alerts, reason=reason, date=date,
                                      cinema_url=cinema_url if event != "closed" else None, note=note)
     add_log(f"   [{name}] {describe_results(results)}", owners)
+    channels.after_send(snapshot.get("id"), results)  # a channel only the person can fix: marked, and they're told
+    if rate_limited(results):
+        admin_health.ntfy_refused()
     with tasks_lock:
         record["ok"] = all(ok for _, ok, _ in results) if results else None  # None: no channels to send to
         note_ntfy(snapshot, results)
@@ -794,6 +798,8 @@ def page_succeeded(page, kind, job):
         _block["strikes"] = 0
     state["check_count"] += 1
     state["last_check_time"] = now_ist()
+    state["last_check_ts"] = now
+    admin_health.page_loaded()  # a pause or stall the admin was told about is over
     if recovered:
         owners = {t.get("owner") for t in job["tasks"]}
         add_log(f"✅ {shorten(page_name(job, page), 60)} is loading again.", owners)
@@ -816,6 +822,7 @@ def page_failed(page, job, err):
             _block["until"] = now + wait
     if status:
         add_log(f"⚠️ District turned a request away (HTTP {status}). Checking pauses for {wait // 60 or 1} min.", owners=())
+        admin_health.district_refused(status, wait // 60 or 1)
     with tasks_lock:
         for task in job["tasks"]:
             if state["tasks"].get(task.get("id")) is task and task.get("status") == "Active":
@@ -871,6 +878,8 @@ def housekeeping(today):
         catchup.tell_paused(state["tasks"])
         release.tell_far(state["tasks"])  # watchers far from their movie's release: told once
         feedback.ask(state["tasks"])  # "has BookTick been helpful?", once per person who's had an alert
+        channels.check(state["tasks"])  # alert channels, checked quietly once a day
+        admin_health.channels_broken(channels.taken_found())  # tell the admin about new ones
         rows.keep_only({tid for tid, t in state["tasks"].items() if t.get("status") == "Active" and t.get("rows")})
         if changed:
             save_tasks()
@@ -880,6 +889,7 @@ def housekeeping(today):
 
 def scheduler():
     add_log("▶ Monitoring engine started.", owners=())
+    admin_health.restarted(len(state["tasks"]))
     last_housekeeping = 0.0
     while True:
         try:
@@ -920,6 +930,7 @@ _thread = None
 
 def start_engine():
     global _thread
+    admin_health.start()  # the admin's health alerts (only the running app sends them)
     if _thread is None or not _thread.is_alive():
         _thread = threading.Thread(target=scheduler, daemon=True, name="booktick-engine")
         _thread.start()

@@ -148,6 +148,9 @@ def load_tasks():
 
 
 def start_storage():
+    from . import settings
+
+    settings.load()  # the admin's settings, kept across restarts
     state["tasks"] = load_tasks()
     if DATABASE_URL:
         threading.Thread(target=storage_loop, daemon=True, name="booktick-storage").start()

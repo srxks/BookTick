@@ -1224,27 +1224,39 @@ document.addEventListener("focusin", (e) => {
   });
 })();
 
-// The admin's "Filter by ntfy topic" box (views.topic_filter_html): only watchers whose topic has
-// what's typed, and only the people who have one. A style rule does it, outside the watchers list,
-// so it holds while the list refreshes every few seconds.
+// The admin's filters (views.topic_filter_html): an ntfy topic box, and a theatre and a movie
+// list. Together they show only the watchers that match all of them, and only the people who
+// have one. A style rule does it, outside the watchers list, so it holds while the list
+// refreshes every few seconds (which keeps what's typed and picked).
 (() => {
-  const apply = (text) => {
+  const S = { topic: "", theatre: "", movie: "" };
+  const quote = (v) => String(v || "").replace(/["\\]/g, "\\$&");
+  const apply = () => {
     let style = document.getElementById("bt-topic-style");
     if (!style) {
       style = document.createElement("style");
       style.id = "bt-topic-style";
       document.head.appendChild(style);
     }
-    const value = String(text || "").trim().toLowerCase().replace(/["\\]/g, "\\$&");
-    style.textContent = value ? (
-      `.bt-wrow:not([data-topic*="${value}"]) { display: none !important; }` +
-      `.bt-person:not(:has(.bt-wrow[data-topic*="${value}"])) { display: none !important; }`
+    const match = (S.topic ? `[data-topic*="${quote(S.topic)}"]` : "") +
+      (S.theatre ? `[data-cinemas*="|${quote(S.theatre)}|"]` : "") +
+      (S.movie ? `[data-movie="${quote(S.movie)}"]` : "");
+    style.textContent = match ? (
+      `.bt-wrow:not(${match}) { display: none !important; }` +
+      `.bt-person:not(:has(.bt-wrow${match})) { display: none !important; }`
     ) : "";
   };
-  document.addEventListener("input", (e) => {
-    const box = e.target instanceof Element && e.target.closest("[data-bt-topic-filter]");
-    if (box) apply(box.value);
-  });
+  const read = (e) => {
+    const t = e.target instanceof Element ? e.target : null;
+    if (!t) return;
+    if (t.matches("[data-bt-topic-filter]")) S.topic = t.value.trim().toLowerCase();
+    else if (t.matches("[data-bt-filter-theatre]")) S.theatre = t.value;
+    else if (t.matches("[data-bt-filter-movie]")) S.movie = t.value;
+    else return;
+    apply();
+  };
+  document.addEventListener("input", read);
+  document.addEventListener("change", read);
 })();
 
 // ---------------------------------------------------------------------------
