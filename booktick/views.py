@@ -519,7 +519,10 @@ def channel_chip_list(task, detailed=False):
 
 def channel_problems_html(task):
     """On a watcher's card: each of its channels that can't reach its person, and why (channels.py)."""
-    broken = task.get("channel_problems") or {}
+    broken = dict(task.get("channel_problems") or {})
+    if task.get("ntfy_key_dead") and task.get("ntfy_topic"):
+        broken["ntfy"] = {"why": "its connection expired. Opening BookTick on the phone or browser you set it up "
+                                 "on reconnects it by itself"}
     if not broken:
         return ""
     lines = "".join(f'<li><b>{esc(channel)} isn&#39;t reaching you:</b> {esc(p.get("why") or "it was refused")}.</li>'
@@ -890,7 +893,9 @@ def full_watcher_card(task_id, t, session):
     pulse = '<span class="bt-pulse"></span>' if status == "Active" else ""
     # Their own key nearly used up: their page swaps it for a new free account's (ntfy_connect.js).
     # Only on their own cards: the admin's browser never makes accounts for other people.
-    low_attr = f' data-bt-ntfy-low="{esc(task_id)}"' if mine and status == "Active" and ntfy_low(t) else ""
+    # …or it expired (keys.py): the same swap reconnects them the first time they open BookTick.
+    low_attr = (f' data-bt-ntfy-low="{esc(task_id)}"'
+                if mine and status in ("Active", "Paused") and (t.get("ntfy_key_dead") or ntfy_low(t)) else "")
     paused_note = ""
     if status == "Paused" and t.get("paused_for") == "ntfy_token":  # catchup.pause_unreachable
         paused_note = callout(

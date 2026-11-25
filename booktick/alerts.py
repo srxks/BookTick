@@ -18,7 +18,10 @@ NTFY_ACCOUNT_URL = "https://ntfy.sh/v1/account"
 def ntfy_token_of(task=None):
     """The ntfy key alerts go out with: the person's own (a free ntfy account the page made, ntfy_connect.js).
     Without one, ntfy.sh counts the alert against this Space's internet address, one small free
-    allowance shared by everyone."""
+    allowance shared by everyone. A key that expired (keys.py) is left out until it's replaced: an
+    alert sent without a key may still arrive, one with a dead key never does."""
+    if (task or {}).get("ntfy_key_dead"):
+        return ""
     return str((task or {}).get("ntfy_token") or "").strip()
 
 
@@ -29,9 +32,22 @@ def ntfy_headers(task=None):
 
 def ntfy_alone(task):
     """Alerts go only to ntfy, without a token: on a busy day they may not arrive at all."""
-    return bool((task.get("ntfy_topic") or "").strip() and not ntfy_token_of(task)
+    return bool((task.get("ntfy_topic") or "").strip() and not str(task.get("ntfy_token") or "").strip()
                 and not (task.get("telegram_token") and task.get("telegram_chat_id"))
                 and not (task.get("discord_webhook") or "").strip())
+
+
+def ntfy_keep_key(key, timeout=10):
+    """Ask ntfy to make a key never expire ("expires": 0; it gives 72 hours unless asked, keys.py).
+    True when it did, False when ntfy no longer accepts the key (it expired), None when it didn't answer."""
+    try:
+        res = requests.patch("https://ntfy.sh/v1/account/token", headers={"Authorization": f"Bearer {key}"},
+                             json={"token": key, "expires": 0}, timeout=timeout)
+    except Exception:
+        return None
+    if res.status_code in (401, 403):
+        return False
+    return True if res.ok else None
 
 
 def ntfy_account(token=None, timeout=8):

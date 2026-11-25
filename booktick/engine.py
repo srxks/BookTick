@@ -12,7 +12,7 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 from datetime import timedelta
 
-from . import catchup, channels, district, duplicates, feedback, onsale, outbox, release, rows, seatmap, tracker
+from . import catchup, channels, district, duplicates, feedback, keys, onsale, outbox, release, rows, seatmap, tracker
 from . import health as admin_health  # engine.health() is the engine's own numbers
 from .actions import new_token
 from .alerts import alert_links, describe_results, rate_limited, send_seatmap, send_task_notification
@@ -880,6 +880,7 @@ def housekeeping(today):
         release.tell_far(state["tasks"])  # watchers far from their movie's release: told once
         feedback.ask(state["tasks"])  # "has BookTick been helpful?", once per person who's had an alert
         channels.check(state["tasks"])  # alert channels, checked quietly once a day
+        keys.keep(state["tasks"])  # ntfy keys made to last (they expired after 3 days before 25 Nov)
         admin_health.channels_broken(channels.taken_found())  # tell the admin about new ones
         rows.keep_only({tid for tid, t in state["tasks"].items() if t.get("status") == "Active" and t.get("rows")})
         if changed:

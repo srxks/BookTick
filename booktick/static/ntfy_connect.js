@@ -25,9 +25,18 @@
   const STORE = "booktick-ntfy-key";
   const stored = () => { try { return localStorage.getItem(STORE) || ""; } catch (e) { return ""; } };
   const remember = (key) => { try { localStorage.setItem(STORE, key); } catch (e) {} };
+  // A kept key is checked with ntfy first: keys made before 25 Nov expired after 3 days.
+  const alive = async (key) => {
+    try {
+      const res = await fetch(`${NTFY}/v1/account?auth=${b64url("Bearer " + key)}`);
+      return !(res.status === 401 || res.status === 403);
+    } catch (e) {
+      return true;  // ntfy didn't answer: use it, and BookTick checks it too
+    }
+  };
   const browserKey = async () => {
     const kept = stored();
-    if (/^tk_[A-Za-z0-9]{8,64}$/.test(kept)) return kept;
+    if (/^tk_[A-Za-z0-9]{8,64}$/.test(kept) && await alive(kept)) return kept;
     const key = await makeKey();
     remember(key);
     return key;
@@ -45,8 +54,9 @@
       if (signup.status === 429) throw new Error("ntfy is busy right now. Try again in a few minutes.");
       if (!signup.ok) throw new Error(`ntfy didn't make the account (${signup.status}). Try again in a moment.`);
       const auth = b64url("Basic " + b64(user + ":" + pass));  // ntfy's ?auth=: the Authorization header, base64url'd
+      // "expires": 0 is ntfy's "never expires": without it a key stops working 72 hours later.
       const res = await fetch(`${NTFY}/v1/account/token?auth=${auth}`, {
-        method: "POST", headers: plain, body: JSON.stringify({ label: "BookTick" }),
+        method: "POST", headers: plain, body: JSON.stringify({ label: "BookTick", expires: 0 }),
       });
       if (!res.ok) throw new Error(`ntfy didn't give a key (${res.status}). Try again in a moment.`);
       const key = (await res.json()).token || "";
@@ -81,9 +91,11 @@
 
   let busy = false;
   let letThrough = null;  // the button whose next click goes ahead (after the key is in)
+  let lastButton = null;
   document.addEventListener("click", async (e) => {
     const button = e.target.closest && e.target.closest("#bt-test-btn, #bt-save-btn");
     if (!button) return;
+    lastButton = button;
     if (letThrough === button) { letThrough = null; return; }
     const topic = field("bt-ntfy");
     const key = field("bt-ntfy-token");
@@ -105,6 +117,40 @@
       busy = false;
     }
   }, true);  // capture: runs before Gradio's own click handler
+
+  // BookTick says the key it got was refused (handlers.NTFY_REKEY: it had expired): make a fresh
+  // one, put it in the form and tap the same button again. At most once a minute, so it can't loop.
+  let rekeyed = 0;
+  setInterval(async () => {
+    const mark = document.querySelector("#bt-add-result [data-bt-ntfy-rekey]");
+    if (!mark || busy) return;
+    if (Date.now() - rekeyed < 60000) {  // tried a fresh key a moment ago, and that was refused too
+      const text = mark.parentElement;
+      mark.remove();
+      if (text) text.textContent = "ntfy didn't take a fresh key either. Reload the page and try again in a minute.";
+      return;
+    }
+    mark.remove();
+    rekeyed = Date.now();
+    const keyField = field("bt-ntfy-token");
+    if (!keyField || !lastButton) return;
+    busy = true;
+    say("Setting up a fresh ntfy connection…");
+    try {
+      const key = await makeKey();
+      remember(key);
+      keyField.value = key;
+      keyField.dispatchEvent(new Event("input", { bubbles: true }));  // tells Gradio the value changed
+      say("✓ ntfy is set up.", "ok");
+      const again = lastButton;
+      setTimeout(() => { letThrough = again; again.click(); }, 300);  // once Gradio has the key
+    } catch (err) {
+      say(err && err.message && !/fetch/i.test(err.message) ? err.message
+        : "Couldn't reach ntfy just now. Check your connection and try again.", "err");
+    } finally {
+      busy = false;
+    }
+  }, 700);
 
   // One of this person's own cards says its key is nearly used up for today: make a new free
   // account and hand its key to BookTick, which swaps it in for all their watchers that used the

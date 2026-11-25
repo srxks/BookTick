@@ -14,7 +14,8 @@ from datetime import timedelta
 import gradio as gr
 
 from . import access, district, duplicates, engine, tracker, traffic
-from . import channels, feedback, health, release, rows as seat_rows, settings
+from . import feedback, health, keys, release, rows as seat_rows, settings
+from . import channels as alert_channels  # "channels" is also the form's channels, in many functions
 from .actions import new_token
 from .names import name_for
 from .alerts import describe_results, ntfy_account, ntfy_alone, sample_shows, send_task_notification
@@ -83,10 +84,20 @@ def ntfy_token_problem(channels):
             ntfy_account(key)
             _checked_keys.add(key)
         except ValueError:
-            return "ntfy didn't accept the key it gave. Reload the page and try again."
+            return ntfy_rekey()
         except Exception:
             return None  # ntfy didn't answer: it's checked again next time
     return None
+
+
+# A key ntfy no longer accepts (keys made before 25 Nov expired after 3 days): static/ntfy_connect.js
+# sees the marker, makes a fresh key that never expires, and taps the same button again.
+NTFY_REKEY = ('<span data-bt-ntfy-rekey="{at}" hidden></span>Your ntfy connection had expired. Setting up a '
+              'fresh one and trying again…')  # {at}: each answer differs, so the page redraws it
+
+
+def ntfy_rekey():
+    return NTFY_REKEY.replace("{at}", str(time.time()))
 
 
 def ntfy_account_note(token):
@@ -403,6 +414,9 @@ def test_user_notification(session, user_name, cinema_value, cin_url, ntfy_top, 
     channels, error = clean_channels(ntfy_top, tg_tok, tg_chat, disc_url, ntfy_tok)
     if error:
         return callout("err", "Can't send a test yet", error)
+    if channels.get("ntfy_token") and "data-bt-ntfy-rekey" in (ntfy_token_problem(channels) or ""):
+        # Refused before anything is sent (or counted against the test limit): the page makes a fresh key.
+        return callout("warn", "ntfy isn't set up", ntfy_rekey())
     wait = access.claim_test(channels, (session or {}).get("admin"))
     if wait:
         return callout("warn", "Hold on a moment", esc(wait))
@@ -415,6 +429,9 @@ def test_user_notification(session, user_name, cinema_value, cin_url, ntfy_top, 
     place = (f"Cinemas in {district.city_label(city)}" if city
              else district.short_cinema_name(cinema_name(link)) if link else "Sample Cinema")
     results = send_task_notification(task, sample_shows(link, place), place, test=True)
+    if any(c == "ntfy" and not ok and alert_channels.classify("ntfy", d) and alert_channels.classify("ntfy", d)[0] == "key"
+           for c, ok, d in results):
+        return callout("warn", "ntfy isn't set up", ntfy_rekey())  # the page makes a fresh key and tests again
     details = describe_results(results)
     if channels.get("ntfy_token"):
         details += f" {ntfy_account_note(channels['ntfy_token'])}"
@@ -822,7 +839,10 @@ def edit_watcher(task_id, session, user_name, cinema_value, cin_url, movie_names
                         "and two would send every alert twice. Change something here, or delete one of them.")
         for key in ("cinema_url", "cinema_name", "format_filter"):
             live.pop(key, None)
+        new_key = (after.get("ntfy_token") or "") != (live.get("ntfy_token") or "")
         live.update({k: after[k] for k in list(settings) + ["movie_filter", "user_label"]})
+        if new_key:
+            keys.replaced(live)  # an expired key's marks go with it
         if restart:
             for key in FRESH_KEYS:
                 live.pop(key, None)
@@ -974,12 +994,16 @@ def swap_ntfy_key(session, task_id, key):
         if not task or not owner or task.get("owner") != owner or not old:
             return False, "That watcher no longer exists."
         mine = [t for t in state["tasks"].values() if t.get("owner") == owner and t.get("ntfy_token") == old]
+        expired = bool(task.get("ntfy_key_dead"))
         for t in mine:
             t["ntfy_token"] = channels["ntfy_token"]
+            keys.replaced(t)
         save_tasks()
-        add_log(f"🔑 [{task.get('user_label') or 'Watcher'}] ntfy's messages for today were nearly used up, so a fresh "
-                f"free ntfy account now sends your alerts ({plural(len(mine), 'watcher')}).", (owner,))
-    return True, "ntfy was nearly used up for today, so a fresh free ntfy account is set up."
+        why = "ntfy's connection had expired" if expired else "ntfy's messages for today were nearly used up"
+        add_log(f"🔑 [{task.get('user_label') or 'Watcher'}] {why}, so a fresh free ntfy account now sends your "
+                f"alerts ({plural(len(mine), 'watcher')}).", (owner,))
+    return True, ("ntfy is reconnected: your alerts reach you again." if expired
+                  else "ntfy was nearly used up for today, so a fresh free ntfy account is set up.")
 
 
 def resume_with_ntfy_key(session, task_id, key):
@@ -1122,7 +1146,7 @@ def send_test(task, session):
     results = send_task_notification(task, sample_shows(cinemas[0]["url"] if cinemas else None, place), place, test=True)
     summary = describe_results(results)
     if task.get("id"):
-        channels.after_send(task["id"], results)  # a channel fixed (or still broken) shows on its card now
+        alert_channels.after_send(task["id"], results)  # a channel fixed (or still broken) shows on its card now
     add_log(f"🧪 [{task.get('user_label')}] test alert: {summary}", (task.get("owner"),))
     if results and all(ok for _, ok, _ in results):
         return True, f"Test alert sent: {summary}"
