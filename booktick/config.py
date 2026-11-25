@@ -91,9 +91,13 @@ MAX_SEATMAPS = 8             # seat maps sent when bookings open: one per matchi
 # Seat maps after an alert: off unless the SEATMAPS variable on the Space is "on" (the admin can
 # also switch them on or off in Settings, until the next restart).
 SEATMAPS = os.environ.get("SEATMAPS", "").strip().lower() in ("1", "on", "true", "yes")
-# Browsers reading District's seat pages side by side (on-sale checks, rows, trackers, seat maps):
-# about 250 MB of memory each. The SEAT_READERS variable on the Space sets it.
-SEAT_READERS = env_int("SEAT_READERS", 4, 1, 6)
+# Seat reads (seatmap.py: District's own seat request, no browser) for on-sale checks, rows, seat
+# trackers and seat maps. SEAT_READERS read side by side (light threads, about 0.3 s a read), at
+# most SEAT_READS_PER_SECOND a second in all, so District sees no more than a few visitors would
+# send. SEAT_READS=off on the Space stops them (alerts then go out as when seats can't be read).
+SEAT_READERS = env_int("SEAT_READERS", 8, 1, 16)
+SEAT_READS_PER_SECOND = env_int("SEAT_READS_PER_SECOND", 10, 1, 30)
+SEAT_READS = os.environ.get("SEAT_READS", "on").strip().lower() not in ("0", "off", "false", "no")
 # Priority people (the admin marks them on a watcher card) hear first: everyone else's alerts wait
 # this many seconds, while a priority person watches the same movie. The admin changes it in
 # Settings until the next restart; the PRIORITY_DELAY variable on the Space sets where it starts.

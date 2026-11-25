@@ -11,7 +11,7 @@ from . import access, catchup, channels, district, engine, feedback, release, se
 from .alerts import cinema_short
 from .rows import row_key, summary as rows_summary
 from .config import (ADMIN_KEY, APP_NAME, APP_TAGLINE, AUTHOR_NAME, DATABASE_URL, GITHUB_AVATAR, GITHUB_URL,
-                     NTFY_LOW_LEFT, PRIORITY_DELAY_CHOICES,
+                     NTFY_LOW_LEFT, PRIORITY_DELAY_CHOICES, SEAT_READERS,
                      BASE_FORMATS, FORMATS, MAX_CINEMAS_PER_WATCHER, MAX_RANGE_DAYS, SEATS_MIN_CHOICES, TIME_SLOTS)
 from .core import (ago, date_is_past, dates_label, fmt_clock, fmt_price, formats_label, logs_for, now_ist, plural,
                    seats_min, seats_min_label, shorten, state, task_cinemas, task_dates, today_ist,
@@ -1317,11 +1317,16 @@ def engine_note_html(session):
     rows += usage.describe(usage.snapshot())  # memory and CPU: BookTick's, and the machine's
     if seatmap.enabled():
         sh = seatmap.health()
-        reader = f"{sh['waiting']} waiting · " + (f"{sh['opened']} of the last {sh['recent']} seat pages opened"
-                                                 if sh["recent"] else "no seat pages opened lately")
+        reader = (f"{SEAT_READERS} side by side, no browser · {sh['waiting']} waiting · "
+                  + (f"District answered {sh['opened']} of the last {sh['recent']} reads" if sh["recent"]
+                     else "no seats read lately"))
+        if sh["paused"]:
+            reader += f" · paused {sh['paused']} s: District turned one away"
         if sh["struggling"]:
-            reader += " · struggling: openings alert without the seat page check"
+            reader += " · struggling: openings alert without the seat check"
         rows.append(("Seat reader", reader))
+    else:
+        rows.append(("Seat reader", "off (SEAT_READS on the Space): openings alert without the seat check"))
     grid = "".join(f"<div><dt>{k}</dt><dd>{esc(v)}</dd></div>" for k, v in rows)
     said = feedback.counts(everything)
     again = ""

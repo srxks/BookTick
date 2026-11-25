@@ -322,13 +322,18 @@ def listed_dates(data, kind):
 
 
 def fetch_page(kind, url):
-    """Fetch and parse one page: (place, shows, listed_dates). kind is "cinema" or "city"."""
+    """Fetch and parse one page: (place, shows, listed_dates). kind is "cinema" or "city".
+    Each show says when its page came ("seen_at"): a seat read asked for because of it must have
+    started after that (seatmap.read_seats), so it never shows the seats from before a change."""
     page = fetch_html(url)
+    seen_at = time.time()
     data = next_data(page)  # read once: the shows and the dates both come from it
     if kind == "city":
         place, shows = parse_city_movie_page(page, url, data)
     else:
         place, shows = parse_cinema_page(page, url, data)
+    for show in shows:
+        show["seen_at"] = seen_at
     return place, shows, listed_dates(data, kind)
 
 

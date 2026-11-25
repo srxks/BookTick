@@ -22,7 +22,8 @@ A Python and Gradio app that watches [District](https://www.district.in) around 
 - **Movie, format, dates and show times**: several movies at once (including ones whose bookings haven't opened), IMAX / 4DX / 3D / 2D or your own format, one day or up to 7 in a row from a calendar, and morning / afternoon / evening / night
 - **Live preview**: everything listed right now, with seats left, prices and booking links, grouped by cinema for a city-wide watch
 - **Alerts**: ntfy, Telegram and Discord, and a test alert before you start. You hear when bookings open (plus reminders), when they close again, when they reopen and when seats free up
-- **Seat map when bookings open**: a few seconds after the opening alert, a picture of the show's seats (free and sold or blocked, row by row), taken as a guest with no login
+- **Seats in your rows**: pick rows on a screen, and "seats released" alerts only come when seats free up there, side by side
+- **Seat map when bookings open** (the admin switches it on): a few seconds after the opening alert, a picture of the show's seats (free and sold or blocked, row by row)
 - **Answer from the alert**: ntfy alerts have **Booked it, stop watching** and **Got it, keep watching** buttons; Telegram and Discord alerts link to a page with the same two
 - **Private watchers**: each browser sees and manages only its own; **Copy my link** opens them on another device
 - **Watcher cards**: pause, resume, re-arm, send a test, or delete, and filter by status. Watchers stop by themselves once their dates pass
@@ -93,7 +94,7 @@ Every push to `main` that changes `app.py`, `booktick/`, `requirements.txt` or `
 1. Add a repository secret named `HF_TOKEN`: a Hugging Face access token with write access to the Space
 2. Add `DATABASE_URL` and `ADMIN_KEY` as secrets on the Space (see steps 2 and 3)
 
-Seat maps need a browser on the server: `packages.txt` installs Chromium on the Space, and `playwright` (in `requirements.txt`) drives it. Locally on Windows, BookTick uses Microsoft Edge; anywhere else, set `CHROMIUM_PATH`. Without a browser, alerts are sent without seat maps.
+Seats (which ones are free) are read with the one request District's own seat page makes for them, as a guest: no browser and no login, about 0.3 s a show, one read per show shared by every watcher on it. Only seat map pictures need a browser: `packages.txt` installs Chromium on the Space, and `playwright` (in `requirements.txt`) drives it, started only when a picture is wanted. Locally on Windows, BookTick uses Microsoft Edge; anywhere else, set `CHROMIUM_PATH`. Without a browser, alerts are sent without seat maps.
 
 The buttons in alerts call the Space at its public address, which Hugging Face provides as `SPACE_HOST`. Anywhere else, set `PUBLIC_URL` to the address people reach the app at; without it, alerts are sent without buttons.
 
@@ -154,7 +155,7 @@ City-wide watchers first read the city's cinema list (once a minute) until the m
 ## Notes
 
 - All times are Indian Standard Time.
-- District has no public API. BookTick reads the same pages your browser does, so a redesign on District's side may need a parser update (the daily live test catches this).
+- District has no public API. BookTick reads the same pages, and the same seat request, your browser does, so a redesign on District's side may need an update (the daily live test catches page changes; `tools/seat_probe` checks seat reads from a Space in a minute).
 - Watchers belong to the browser that made them. Clearing the browser's data loses access to them (they keep running and alerting). Keep **Copy my link** somewhere safe if that matters, and don't share it: anyone with it can manage your watchers.
 - Checks run every 15 seconds by default (5 to 60 for the admin). Very frequent checks can get the Space blocked by District.
 - BookTick is an independent project and isn't affiliated with District or Zomato.

@@ -2,8 +2,9 @@
 released" alerts only come when seats free up there.
 
 District's seat counts (what every check reads) don't say which seats are free, so rows come from
-a show's seat layout: the same seat page the seat maps and the Seat tracker read, through the one
-background browser (seatmap.py). It's read only when it's needed:
+a show's seat layout: the seat data the seat maps and the Seat tracker read too, through
+BookTick's seat readers (seatmap.py: District's own seat request, one read per show shared by
+every watcher on it). It's read only when it's needed:
 
 - in the form, once, to draw each screen's rows (screens_preview; kept SCREEN_KEEP per screen);
 - after bookings open, for each show on a picked screen: once, quietly, to note which seats in
@@ -22,13 +23,10 @@ import time
 from . import seatmap
 
 SCREEN_KEEP = 12 * 3600   # a screen's rows don't change: the form's preview is kept this long
-READ_REUSE = 15           # watchers on the same show share a seat read this recent
 MAX_SCREENS = 8
 PREVIEW_TRIES = 3         # shows tried per screen for the form's preview
 
 _screens = {}             # (cinema id, screen) -> {"sections": [(section, [rows])], "at": when}
-_reads = {}               # show link -> {"layout": seat data, "at": when}
-_waiting = {}             # show link -> [callbacks]: a read queued, and who's waiting for it
 _free_before = {}         # (watcher id, show link) -> seats free in its rows at the last read
 _asked = set()            # (watcher id, show link): a first read queued
 _lock = threading.Lock()
@@ -37,46 +35,20 @@ _lock = threading.Lock()
 # ---------------------------------------------------------------------------
 # Reading seats
 # ---------------------------------------------------------------------------
-def read_layout(url, then, priority=2):
-    """Read a show's seat layout in the background; then(layout or None, error or None). Watchers
-    asking for the same show share one read, and a read under READ_REUSE seconds old is reused."""
-    with _lock:
-        recent = _reads.get(url)
-        if recent and time.time() - recent["at"] <= READ_REUSE:
-            layout = recent["layout"]
-        else:
-            layout = None
-            if url in _waiting:
-                _waiting[url].append(then)
-                return True
-            _waiting[url] = [then]
-    if layout is not None:
-        then(layout, None)
-        return True
-
-    def job(browser):
+def read_layout(url, then, priority=2, newer_than=None):
+    """Read a show's seat layout in the background; then(layout or None, error or None). Every
+    watcher asking about the same show shares one read (seatmap.read_seats): one that began at or
+    after `newer_than` is reused."""
+    def job(reader):
         try:
-            got, error = browser.layout(url), None
-            seatmap.keep_layout(url, got)  # a seat map of this show can use it too
+            got, error = reader.layout(url, newer_than), None
         except Exception as e:
             got, error = None, e
-            browser.close()
-        with _lock:
-            if got is not None:
-                _reads[url] = {"layout": got, "at": time.time()}
-                for key in [k for k, v in _reads.items() if time.time() - v["at"] > 600]:
-                    del _reads[key]
-            callbacks = _waiting.pop(url, [])
-        for callback in callbacks:
-            try:
-                callback(got, error)
-            except Exception as e:  # one watcher's trouble doesn't stop the others'
-                print(f"Row check failed: {e}", flush=True)
-    if seatmap.submit(priority, job):
-        return True
-    with _lock:
-        _waiting.pop(url, None)
-    return False
+        try:
+            then(got, error)
+        except Exception as e:  # one watcher's trouble doesn't stop the reader
+            print(f"Row check failed: {e}", flush=True)
+    return seatmap.submit(priority, job)
 
 
 def free_seats(layout, rows):
@@ -169,7 +141,8 @@ def check(task_id, show, rows, need, alert):
                  if len(run) >= need and any((section, row, column) in newly for column, _ in run)]
         if found:
             alert(describe(found))
-    read_layout(show["url"], then, priority=1)
+    # Seats from a read that began after the page that showed the count going up, never before it.
+    read_layout(show["url"], then, priority=1, newer_than=show.get("seen_at"))
 
 
 def forget(task_id):

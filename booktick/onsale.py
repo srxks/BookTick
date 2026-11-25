@@ -2,14 +2,13 @@
 
 District can list a cinema's shows with seats before the cinema takes bookings: tapping one
 says "This showtime isn't available right now". So before a page counts as open for the
-first time, BookTick opens one listed show's seat page (as a guest, like a seat map) and
-holds the alert until it loads. What it learns is kept per cinema and day.
+first time, BookTick reads one listed show's seats (seatmap.py: District's own seat request,
+as a guest) and holds the alert until District answers. What it learns is kept per cinema and day.
 
-When the seat page doesn't load (or District turns BookTick away), the alert waits and the same
-show is tried once more a minute later (RETRY_AFTER). If that fails too, no alert: the cinema's
-day counts as not taking bookings, and is asked about again when its seat counts move, or after
-NO_FOR. Only with no way to ask at all (no browser on the server, no seat page) do its shows
-count as open.
+When no answer comes (or District turns BookTick away), the alert waits and the same show is
+read once more a minute later (RETRY_AFTER). If that fails too, no alert: the cinema's day counts
+as not taking bookings, and is asked about again when its seat counts move, or after NO_FOR.
+Only with no way to ask at all (seat reads off, no seat page link) do its shows count as open.
 """
 import threading
 import time
@@ -21,8 +20,8 @@ YES_FOR = 1800      # a cinema's day that took bookings isn't asked about again 
 NO_FOR = 180        # one that didn't is asked again after this, or as soon as its seat counts move
 UNKNOWN_FOR = 600   # couldn't tell: counts as on sale, and isn't asked about again for this long
 ASKING_FOR = 150    # an answer that never came is given up on after this (a retry included)
-RETRY_AFTER = 60    # a seat page that didn't load is tried once more after this
-DIDNT_LOAD = "its seat page didn't load twice"  # why no alert, when that try failed too
+RETRY_AFTER = 60    # a seat read that brought no answer is tried once more after this
+DIDNT_LOAD = "its seats didn't come twice"  # why no alert, when that try failed too
 ASK_AT_ONCE = 2     # cinemas on one page (a city's listings) asked about at the same time
 
 _lock = threading.Lock()
@@ -80,7 +79,7 @@ def verdict(shows, date, page, check_again):
     links = {c: next((s["url"] for s in group if "/seat-layout/" in s.get("url", "")), None)
              for c, group in by_cinema.items()}
     if not any(links.values()):
-        return "yes", ""  # no seat page to open, so no way to tell
+        return "yes", ""  # no seat page link to read, so no way to tell
     now = time.time()
     ask = []
     with _lock:
@@ -111,8 +110,9 @@ def note_struggling():
         return
     _struggle_said["at"] = time.time()
     h = seatmap.health()
-    add_log(f"⚠️ BookTick's seat reader is struggling ({h['waiting']} waiting, {h['opened']} of the last {h['recent']} "
-            "seat pages opened), so bookings opening alert without the seat page check until it recovers.", owners=())
+    add_log(f"⚠️ BookTick's seat reader is struggling ({h['waiting']} waiting, District answered {h['opened']} of the "
+            f"last {h['recent']} seat reads), so bookings opening alert without the seat check until it recovers.",
+            owners=())
 
 
 def show_label(show):
@@ -122,11 +122,13 @@ def show_label(show):
 
 
 def ask_seat_page(key, show, seats, check_again, retry=False):
-    """Open the show's seat page in the background; answered() takes it from there."""
+    """Read the show's seats in the background; answered() takes it from there. The first look
+    may share a read that began after the show's page came; the retry, a minute later, reads afresh."""
     def done(state, why):
         answered(key, state, why, seats, show, check_again, retry)
-    if not seatmap.check_on_sale(show["url"], done):
-        done("unknown", "the seat page queue is full")
+    newer_than = time.time() if retry else show.get("seen_at")
+    if not seatmap.check_on_sale(show["url"], done, newer_than=newer_than):
+        done("unknown", "the seat reader's queue is full")
 
 
 def answered(key, state, why, seats, show, check_again, retry=False):
@@ -137,7 +139,7 @@ def answered(key, state, why, seats, show, check_again, retry=False):
             entry = _known.get(key)
             if entry is not None:
                 entry["ts"] = time.time()
-        add_log(f"🔎 Couldn't open a seat page at {name} ({shorten(why, 100)}) for {what}. Trying once more in a "
+        add_log(f"🔎 Couldn't read the seats at {name} ({shorten(why, 100)}) for {what}. Trying once more in a "
                 "minute before alerting.", owners=())
         timer = threading.Timer(RETRY_AFTER, ask_seat_page, args=(key, show, seats, check_again, True))
         timer.daemon = True
@@ -151,13 +153,13 @@ def answered(key, state, why, seats, show, check_again, retry=False):
         for k in [k for k, e in _known.items() if time.time() - e["ts"] > 2 * YES_FOR]:
             del _known[k]
     if state == "no" and why == DIDNT_LOAD:
-        add_log(f"🔎 Still couldn't open a seat page at {name} for {what}, so no alert yet. Asking again when its "
+        add_log(f"🔎 Still couldn't read the seats at {name} for {what}, so no alert yet. Asking again when its "
                 "seats move, or in a few minutes.", owners=())
     elif state == "no":
         add_log(f"⏳ {name}, {key[1]}: listed with seats, but District isn't taking bookings yet ({why}; "
                 f"{what}). Asking again when its seats move.", owners=())
     elif retry:
-        add_log(f"✅ {name}: the seat page for {what} opened on the second try. Taking bookings.", owners=())
+        add_log(f"✅ {name}: the seats for {what} came on the second try. Taking bookings.", owners=())
     if check_again and pages:
         check_again(pages)
 

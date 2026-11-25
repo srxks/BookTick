@@ -315,8 +315,8 @@ def check_task(task, page, date, place, shows, send=True):
         # Rows picked (rows.py): "seats released" comes from those rows, not the counts. A show on a
         # picked screen whose count went up gets its seats read in the background and compared.
         row_checks = []
-        # When seat pages can't be read (seatmap.struggling: e.g. District asking the server to log
-        # in), a watcher with rows keeps the plain count-based "seats released" alerts instead.
+        # When seats can't be read (seatmap.struggling: District not answering seat reads, or
+        # turning them away), a watcher with rows keeps the plain count-based "seats released" alerts.
         if task.get("rows") and not city_page and seatmap.enabled() and not seatmap.struggling():
             if (base is not None and phase == "open" and not settling and need > 0 and quiet
                     and now - task.get("last_more_ts", 0) >= SEATS_BACK_GAP):
