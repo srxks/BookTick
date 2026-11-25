@@ -178,10 +178,12 @@ def seat_request(url):
     date = (query.get("fromdate") or [""])[0]
     if "/seat-layout/" not in parsed.path or len(parts) < 3 or not parts[0].isdigit() or not fid or not date:
         return None
+    # fetchSessions False: without the movie's other showtimes, which were two thirds of the answer
+    # (3.7 KB over the wire instead of 28 KB, the same seats).
     return parts[0], {"cinemaId": int(parts[0]), "sessionId": parts[1], "screenOnTop": True, "freeSeating": "false",
                       "moviecode": parts[2].upper(), "config": {"socialDistancing": 1}, "retrieve": False,
                       "contentId": (query.get("contentid") or [""])[0], "cityKey": "", "sessionDate": date,
-                      "fetchSessions": True, "movieFormatCode": fid}
+                      "fetchSessions": False, "movieFormatCode": fid}
 
 
 def fetch_seats(url, timeout=READ_TIMEOUT):

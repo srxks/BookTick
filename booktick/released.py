@@ -24,7 +24,8 @@ LOOKBACK = 60                # an alert names what came free from this long befo
 FORGET = 2 * 24 * 3600       # a show not read for this long is forgotten
 FEW = 8                      # up to this many seats are named one by one; more, by row
 NAMED_SHOWS = 4              # shows named in one alert at most (it lists a few more without seats)
-BASELINES_PER_MINUTE = 60    # quiet first reads (District's pace is shared with what alerts wait for)
+BASELINES_PER_MINUTE = 240   # quiet first reads: ~500 shows in 2 min after a restart, 6 reads a second left for alerts
+BASELINE_QUEUE = 20         # and never more than this many waiting, so the seat reader never looks backed up
 
 _shows = {}       # show link -> {"at", "free": {(section, row): column bits}, "order", "came"}
 _asked = set()    # show links with a quiet first read queued
@@ -158,12 +159,15 @@ def name_seats(shows):
 
 
 def want(shows, now=None):
-    """Shows a cinema watcher sees open: each not read yet gets one quiet read (a few a minute), so
-    a release later can be compared with it."""
+    """Shows a cinema watcher sees open: each not read yet gets one quiet read, so a release later
+    can be compared with it. At most BASELINES_PER_MINUTE, a few at a time (BASELINE_QUEUE)."""
     if not (seatmap.enabled() and seatmap.running()) or seatmap.struggling():
         return
     now = now or time.time()
     minute = int(now // 60)
+    room = BASELINE_QUEUE - seatmap.waiting()
+    if room <= 0:
+        return
     due = []
     with _lock:
         if _budget["minute"] != minute:
@@ -174,7 +178,7 @@ def want(shows, now=None):
             if ("/seat-layout/" not in url or url in _shows or url in _asked
                     or (start is not None and start.timestamp() <= now)):
                 continue
-            if _budget["used"] >= BASELINES_PER_MINUTE:
+            if _budget["used"] >= BASELINES_PER_MINUTE or len(due) >= room:
                 break
             _budget["used"] += 1
             _asked.add(url)
