@@ -32,7 +32,7 @@ from urllib.parse import parse_qs, urlparse
 
 from .config import PUBLIC_URL, SEAT_READERS, SEAT_READS, SEAT_READS_PER_SECOND
 from .core import add_log, shorten
-from .district import http
+from .district import guest_token, http
 
 BROWSER_PATHS = [
     os.environ.get("CHROMIUM_PATH", ""),
@@ -184,12 +184,6 @@ def seat_request(url):
                       "fetchSessions": True, "movieFormatCode": fid}
 
 
-def guest_token():
-    """A guest's token, made as District's page makes one for each request: the time, then random."""
-    tail = "".join(secrets.choice("abcdefghijklmnopqrstuvwxyz0123456789") for _ in range(11))
-    return f"{int(time.time() * 1000)}_{secrets.randbelow(10 ** 17)}_{tail}"
-
-
 def fetch_seats(url, timeout=READ_TIMEOUT):
     """District's answer to its seat request for one show, asked as its seat page asks it, as a
     guest: (HTTP status, JSON or None). No browser and no login. Use read_seats, which shares
@@ -262,6 +256,13 @@ def read_now(url):
 _answers = {}   # show link -> {"from": when its read began, "status", "body"}: the latest answer
 _reading = {}   # show link -> {"from", "done": Event, "result", "error"}: a read on its way
 _share_lock = threading.Lock()
+_listeners = []  # told of every fresh read: (show link, District's answer, when the read began)
+
+
+def on_read(listener):
+    """Have `listener(url, body, began)` called after every fresh read of a show's seats (released.py
+    compares each with the one before)."""
+    _listeners.append(listener)
 
 
 def read_seats(url, newer_than=None):
@@ -296,6 +297,12 @@ def read_seats(url, newer_than=None):
             for key in [k for k, v in _answers.items() if now - v["from"] > SHARE_FOR]:
                 del _answers[key]
             _answers[url] = {"from": going["from"], "status": going["result"][0], "body": going["result"][1]}
+        if isinstance(going["result"][1], dict):
+            for listener in _listeners:
+                try:
+                    listener(url, going["result"][1], going["from"])
+                except Exception as e:  # a listener's trouble never loses the read
+                    print(f"Seat read listener failed: {e}", flush=True)
         return going["result"]
     except Exception as e:
         going["error"] = e

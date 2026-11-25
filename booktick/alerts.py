@@ -189,7 +189,10 @@ TIMES_SHOWN = 3  # past that, each cinema gets one line with its first few start
 
 
 def show_line(s):
-    return f"• {fmt_when(s.get('start'))} · {s['format']} · {seats_change(s)} · {fmt_price(s.get('price'))}"
+    line = f"• {fmt_when(s.get('start'))} · {s['format']} · {seats_change(s)} · {fmt_price(s.get('price'))}"
+    if s.get("released"):  # released.py: where the seats came free
+        line += "\n   ↳ came free: " + s["released"]
+    return line
 
 
 def times_text(shows, n=TIMES_SHOWN):

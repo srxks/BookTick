@@ -1313,6 +1313,10 @@ def engine_note_html(session):
             ("District pages", f"{h['pages']} watched · {h['pages'] - h.get('dormant', 0)} loaded each round · "
                                f"{h['inflight']} loading · {h['failing']} failing"),
             ("Checks", f"{state['check_count']} since the last restart")]
+    api = district.api_status()
+    rows.append(("Cinema checks", f"{api['used']} through District's sessions request · {api['fell_back']} fell back "
+                                  "to the page" + (f" · pages only for {max(1, api['resting'] // 60)} min after "
+                                                   "failures" if api["resting"] else "")))
     rows += your_ntfy_rows(session) + catchup.ntfy_status_rows()  # yours, BookTick's, and the last note
     rows += usage.describe(usage.snapshot())  # memory and CPU: BookTick's, and the machine's
     if seatmap.enabled():

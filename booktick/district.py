@@ -1,18 +1,21 @@
 """Reading District: fetching pages, parsing shows, and the city/cinema/movie directory.
 
 District has no public API. BookTick reads the JSON its pages embed for the browser
-(Next.js's __NEXT_DATA__), with Schema.org events as a backup on cinema pages.
+(Next.js's __NEXT_DATA__), with Schema.org events as a backup on cinema pages. For a cinema,
+the same data comes first from the request District's own cinema page makes for it (its
+sessions request, a sixth of the size), and the page itself is the fallback when that fails.
 """
 import json
 import re
+import secrets
 import threading
 import time
 from datetime import datetime
-from urllib.parse import urlparse
+from urllib.parse import parse_qs, urlparse
 
 import requests
 
-from .core import IST, parse_time, to_float, to_int
+from .core import IST, add_log, parse_time, to_float, to_int
 
 HEADERS = {
     "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36",
@@ -200,6 +203,15 @@ def sort_shows(shows):
     return shows
 
 
+def has_session_list(data):
+    """Does the page carry District's session list for its day (even an empty one)? Pages always
+    have; a page without one would mean District changed its layout."""
+    if "sessions" in (data.get("pageData") or {}):
+        return True
+    return any(isinstance(b, dict) and "sessions" in (b.get("pageData") or {})
+               for b in (data.get("serverState") or {}).values())
+
+
 def find_sessions(data):
     """District files a cinema's shows under a key that changes with the URL
     (the cinema ID, or cinema ID + date), so take whichever block has them."""
@@ -236,7 +248,12 @@ def parse_cinema_page(page, url, data=None):
         shows.append(make_show(s, title, cinema_name, movie.get("content_id") or s.get("contentId"), url,
                                movie.get("format"), cinema_url))
 
-    # 2. Schema.org events (backup source, carries District's own booking links)
+    # 2. Schema.org events: District's own booking links for those shows, and the shows themselves
+    # (with no seat counts) only when the page has no session list at all. With one, a show it
+    # doesn't have has started or isn't sold any more, so it isn't counted: an unknown seat count
+    # counts as open, and would keep a sold-out day looking open. This also keeps a cinema's shows
+    # the same whether they came from its page or its sessions request (fetch_cinema_sessions).
+    listed_live = has_session_list(data)
     for block in re.findall(r'<script type="application/ld\+json"[^>]*>(.*?)</script>', page, re.DOTALL):
         try:
             item = json.loads(block)
@@ -265,6 +282,8 @@ def parse_cinema_page(page, url, data=None):
                 same = alike[0] if alike else None
             if same:
                 same["url"] = book_url
+                continue
+            if listed_live:
                 continue
             sold_out = str(offers.get("availability", "")).endswith("SoldOut")
             shows.append({
@@ -321,13 +340,107 @@ def listed_dates(data, kind):
     return None
 
 
+# ---------------------------------------------------------------------------
+# A cinema's shows from District's own sessions request
+# ---------------------------------------------------------------------------
+SESSIONS_API = "https://www.district.in/gw/consumer/movies/v1/cinema/sessions"
+SESSIONS_QUERY = {"meta": 1, "reqData": 1, "version": 3, "site_id": 1, "channel": "web", "child_site_id": 1,
+                  "platform": "district"}
+API_FAILS_BEFORE_REST = 3  # sessions requests failing in a row before cinema pages are loaded alone
+API_REST = 600             # for this long, then the sessions request is tried again
+_api = {"failed": 0, "rest_until": 0.0, "used": 0, "fell_back": 0, "last_error": ""}
+_api_lock = threading.Lock()
+
+
+def guest_token():
+    """A guest's token, made as District's pages make one for each of their requests: the time,
+    then random. (District only checks that there is one.)"""
+    tail = "".join(secrets.choice("abcdefghijklmnopqrstuvwxyz0123456789") for _ in range(11))
+    return f"{int(time.time() * 1000)}_{secrets.randbelow(10 ** 17)}_{tail}"
+
+
+def api_headers():
+    """What District's pages send with their own requests (no login: a guest's)."""
+    return {"Accept": "application/json", "x-app-type": "ed_web", "api_source": "district", "x-guest-token": guest_token()}
+
+
+def sessions_query(url):
+    """(cinema id, date) a cinema page link names, for its sessions request, or None."""
+    cinema_id = cinema_id_from_url(url)
+    date = (parse_qs(urlparse(str(url or "")).query).get("fromdate") or [""])[0]
+    return (cinema_id, date) if cinema_id and ISO_DATE.fullmatch(date) else None
+
+
+def fetch_cinema_sessions(url, timeout=TIMEOUT):
+    """One cinema's shows for one date from the sessions request its cinema page's script makes:
+    the same data the page carries (shows, seats, prices, the dates listed), about 7 KB instead of
+    46 KB. Shaped like the page's __NEXT_DATA__, so the page's parser reads it unchanged. Raises
+    when it can't be asked (no cinema id or date in the link), doesn't come, or looks different."""
+    query = sessions_query(url)
+    if not query:
+        raise ValueError("the link doesn't say which cinema and date")
+    cinema_id, date = query
+    res = http().get(SESSIONS_API, params=dict(SESSIONS_QUERY, cinemaId=cinema_id, date=date),
+                     headers=api_headers(), timeout=timeout)
+    res.raise_for_status()
+    answer = res.json()
+    if not isinstance(answer, dict) or not isinstance((answer.get("pageData") or {}).get("sessions"), list):
+        raise ValueError("District's sessions answer looked different")
+    return {"props": {"pageProps": {"data": {"serverState": {"sessions": answer}}}}}
+
+
+def api_ready():
+    """Ask the sessions request first? Only in the running app (never a test), and not while it's
+    resting after failing several times in a row."""
+    from . import engine
+
+    running = engine._thread is not None and engine._thread.is_alive()
+    with _api_lock:
+        return running and time.time() >= _api["rest_until"]
+
+
+def api_went(ok, error=None):
+    with _api_lock:
+        if ok:
+            _api["failed"] = 0
+            _api["used"] += 1
+            return
+        _api["failed"] += 1
+        _api["fell_back"] += 1
+        _api["last_error"] = str(error)[:160]
+        rest = _api["failed"] >= API_FAILS_BEFORE_REST
+        if rest:
+            _api.update(failed=0, rest_until=time.time() + API_REST)
+    if rest:
+        add_log(f"⚠️ District's sessions request failed {API_FAILS_BEFORE_REST} times in a row ({str(error)[:100]}), "
+                f"so cinema pages are loaded instead for {API_REST // 60} min.", owners=())
+
+
+def api_status():
+    """{"used", "fell_back", "resting" (seconds), "last_error"} since the last restart, for the admin."""
+    with _api_lock:
+        return {"used": _api["used"], "fell_back": _api["fell_back"], "last_error": _api["last_error"],
+                "resting": max(0, round(_api["rest_until"] - time.time()))}
+
+
 def fetch_page(kind, url):
     """Fetch and parse one page: (place, shows, listed_dates). kind is "cinema" or "city".
-    Each show says when its page came ("seen_at"): a seat read asked for because of it must have
-    started after that (seatmap.read_seats), so it never shows the seats from before a change."""
-    page = fetch_html(url)
+
+    A cinema's shows come from its sessions request (fetch_cinema_sessions) when that works, else
+    from its page, as before; both give the very same shows. Each show says when its data came
+    ("seen_at"): a seat read asked for because of it must have started after that
+    (seatmap.read_seats), so it never shows the seats from before a change."""
+    page, data = "", None
+    if kind == "cinema" and sessions_query(url) and api_ready():
+        try:
+            data = fetch_cinema_sessions(url)
+            api_went(True)
+        except Exception as e:  # the page, as before
+            api_went(False, e)
+    if data is None:
+        page = fetch_html(url)
+        data = next_data(page)  # read once: the shows and the dates both come from it
     seen_at = time.time()
-    data = next_data(page)  # read once: the shows and the dates both come from it
     if kind == "city":
         place, shows = parse_city_movie_page(page, url, data)
     else:

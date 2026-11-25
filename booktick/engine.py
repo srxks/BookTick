@@ -12,7 +12,7 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 from datetime import timedelta
 
-from . import catchup, channels, district, duplicates, feedback, keys, onsale, outbox, release, rows, seatmap, tracker
+from . import catchup, channels, district, duplicates, feedback, keys, onsale, outbox, release, released, rows, seatmap, tracker
 from . import health as admin_health  # engine.health() is the engine's own numbers
 from .actions import new_token
 from .alerts import alert_links, describe_results, rate_limited, send_seatmap, send_task_notification
@@ -395,6 +395,8 @@ def check_task(task, page, date, place, shows, send=True):
         if (task.get("rows") and not city_page and need > 0 and task.get("phase") == "open"
                 and not seatmap.struggling()):  # no reads piling up on a seat reader that can't read
             ask_rows(task, open_now, row_checks, where, date, entry)
+        if need > 0 and not city_page and task.get("phase") == "open" and open_now:
+            released.want(open_now)  # one quiet read per show, so a release can say where (released.py)
         if entry is None and city and told != task.get("told_cinemas"):
             task["told_cinemas"] = told
             if event is None:
@@ -482,6 +484,9 @@ def deliver(snapshot, event, record, alert_shows, place_name, max_alerts, reason
     in the rows it picked: `note` names them)."""
     if event == "catchup":  # to ntfy only: its other channels had the alert ntfy turned away
         snapshot = dict(snapshot, telegram_token="", telegram_chat_id="", discord_webhook="")
+    if event == "seats_back":  # which seats came free, when the seats can be read (released.py)
+        alert_shows = released.name_seats(alert_shows)
+    where_freed = "; ".join(s["released"] for s in alert_shows if s.get("released"))
     owners = owners_of(snapshot)
     name = snapshot.get("user_label", "Watcher")
     count = max_alerts - snapshot.get("reminders_left", 0)
@@ -492,7 +497,8 @@ def deliver(snapshot, event, record, alert_shows, place_name, max_alerts, reason
         "reopened": f"🔁 [{name}] bookings reopened at {place_name}: {shows_text} with seats! Alerting…",
         "reminder": f"🔥 [{name}] still open at {place_name}. Reminder {count}/{max_alerts}…",
         "new_shows": f"🆕 [{name}] new shows at {place_name}: {shows_text} with seats. Alerting…",
-        "seats_back": f"🎟️ [{name}] seats released at {place_name} in {shows_text}. Alerting…",
+        "seats_back": f"🎟️ [{name}] seats released at {place_name} in {shows_text}"
+                      f"{f' ({where_freed})' if where_freed else ''}. Alerting…",
         "also_open": f"🔥 [{name}] bookings are now also open at {place_name}: {shows_text} with seats! Alerting…",
         "spread": f"🔥 [{name}] now open at more cinemas: {place_name}, {shows_text} with seats. Alerting…",
         "closed": f"⏸️ [{name}] bookings closed at {place_name} "
