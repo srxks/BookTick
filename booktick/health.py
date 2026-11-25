@@ -34,7 +34,8 @@ def targets(channels=None):
 
     ch = channels if channels is not None else (state.get("admin_channels") or {})
     key = note_token()
-    out = [dict({"ntfy_topic": t}, **({"ntfy_token": key} if key else {})) for t in ch.get("ntfy") or []]
+    out = [dict({"ntfy_topic": t}, **({"ntfy_token": key, "ntfy_key_kept": True} if key else {}))
+           for t in ch.get("ntfy") or []]
     out += [{"telegram_token": t["token"], "telegram_chat_id": t["chat"]} for t in ch.get("telegram") or []]
     out += [{"discord_webhook": d} for d in ch.get("discord") or []]
     return out

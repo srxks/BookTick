@@ -1,6 +1,7 @@
 """Sending alerts: ntfy, Telegram and Discord."""
 import html as html_lib
 import json
+import time
 from datetime import timedelta
 from urllib.parse import urlparse
 
@@ -14,15 +15,30 @@ from .district import city_label, query_url, short_cinema_name
 
 NTFY_ACCOUNT_URL = "https://ntfy.sh/v1/account"
 
+# ntfy refuses every login (any key) from an internet address that failed too many: 30, then one
+# more a minute (its visitor auth-failure limit). Requests without a key aren't affected. When ntfy
+# says so, BookTick uses no keys for AUTH_PAUSE, so the allowance refills instead of being spent.
+AUTH_PAUSE = 130
+_auth = {"until": 0.0}
+
+
+def auth_paused():
+    return time.time() < _auth["until"]
+
 
 def ntfy_token_of(task=None):
     """The ntfy key alerts go out with: the person's own (a free ntfy account the page made, ntfy_connect.js).
     Without one, ntfy.sh counts the alert against this Space's internet address, one small free
-    allowance shared by everyone. A key that expired (keys.py) is left out until it's replaced: an
-    alert sent without a key may still arrive, one with a dead key never does."""
-    if (task or {}).get("ntfy_key_dead"):
+    allowance shared by everyone.
+
+    Only a key ntfy has confirmed works ("ntfy_key_kept", keys.py) is used: a refused key counts
+    as a failed login, and too many of those make ntfy refuse every key from this Space (AUTH_PAUSE).
+    Until then (and for an expired key, or while ntfy refuses logins) alerts go without a key, which
+    ntfy still takes."""
+    task = task or {}
+    if task.get("ntfy_key_dead") or not task.get("ntfy_key_kept") or auth_paused():
         return ""
-    return str((task or {}).get("ntfy_token") or "").strip()
+    return str(task.get("ntfy_token") or "").strip()
 
 
 def ntfy_headers(task=None):
@@ -40,6 +56,8 @@ def ntfy_alone(task):
 def ntfy_keep_key(key, timeout=10):
     """Ask ntfy to make a key never expire ("expires": 0; it gives 72 hours unless asked, keys.py).
     True when it did, False when ntfy no longer accepts the key (it expired), None when it didn't answer."""
+    if auth_paused():
+        return None
     try:
         res = requests.patch("https://ntfy.sh/v1/account/token", headers={"Authorization": f"Bearer {key}"},
                              json={"token": key, "expires": 0}, timeout=timeout)
@@ -47,17 +65,24 @@ def ntfy_keep_key(key, timeout=10):
         return None
     if res.status_code in (401, 403):
         return False
-    return True if res.ok else None
+    if not res.ok:
+        response_error(res)  # notes "too many auth failures"
+        return None
+    return True
 
 
 def ntfy_account(token=None, timeout=8):
     """What ntfy.sh says about a key's account, or (no key) about whoever is asking, counted by
     internet address: {"user", "left", "limit", "per", "reset_at"}, any of which can be None.
     Raises ValueError when ntfy doesn't accept the key."""
+    if token and auth_paused():
+        raise ConnectionError("ntfy is refusing logins from this Space for a moment")
     headers = {"Authorization": f"Bearer {token}"} if token else None
     res = requests.get(NTFY_ACCOUNT_URL, headers=headers, timeout=timeout)
     if res.status_code in (401, 403):
         raise ValueError("ntfy didn't accept that token")
+    if res.status_code == 429:
+        response_error(res)  # notes "too many auth failures"
     res.raise_for_status()
     body = res.json() if res.content else {}
     limits, stats = body.get("limits") or {}, body.get("stats") or {}
@@ -105,7 +130,7 @@ def send_ntfy_notice(topic, title, message, click=None):
     if click:
         payload["click"] = click
     try:
-        key = note_token()
+        key = "" if auth_paused() else note_token()
         headers = {"Authorization": f"Bearer {key}"} if key else None
         res = requests.post("https://ntfy.sh", json=payload, headers=headers, timeout=10)
         return [("ntfy", res.ok, "sent" if res.ok else response_error(res))]
@@ -129,9 +154,12 @@ def rate_limited(results):
 def response_error(res):
     try:
         body = res.json()
-        return body.get("description") or body.get("error") or body.get("message") or f"HTTP {res.status_code}"
+        text = body.get("description") or body.get("error") or body.get("message") or f"HTTP {res.status_code}"
     except ValueError:
-        return f"HTTP {res.status_code}"
+        text = f"HTTP {res.status_code}"
+    if "auth failure" in str(text).lower():  # ntfy: too many failed logins from this Space
+        _auth["until"] = time.time() + AUTH_PAUSE
+    return text
 
 
 CINEMA_LINES = 8  # an alert about shows at several cinemas lists this many, one line each

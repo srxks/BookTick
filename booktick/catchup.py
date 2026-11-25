@@ -289,10 +289,15 @@ def key_allowance(key, now=None):
 
     from . import engine
 
+    from . import keys
+    from .alerts import auth_paused
+
     if not key:
         return None
     now = now or time.time()
     entry = _keys.get(key)
+    if not keys.usable(key) or auth_paused():
+        return entry["info"] if entry else None  # never ask ntfy with a key it may refuse (alerts.AUTH_PAUSE)
     stale = not entry or now - entry["at"] > KEY_EVERY
     running = engine._thread is not None and engine._thread.is_alive()
     if stale and running and key not in _key_queue:

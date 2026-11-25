@@ -89,7 +89,7 @@ def working_channels(task):
     problems = task.get("channel_problems") or {}
     out = []
     if (task.get("ntfy_topic") or "").strip() and "ntfy" not in problems:
-        out.append({k: task.get(k) for k in ("ntfy_topic", "ntfy_token")})
+        out.append({k: task.get(k) for k in ("ntfy_topic", "ntfy_token", "ntfy_key_kept", "ntfy_key_dead")})
     if task.get("telegram_token") and task.get("telegram_chat_id") and "Telegram" not in problems:
         out.append({k: task.get(k) for k in ("telegram_token", "telegram_chat_id")})
     if task.get("discord_webhook") and "Discord" not in problems:

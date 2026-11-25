@@ -18,42 +18,54 @@ import time
 
 from .core import add_log, state, tasks_lock
 
-PER_MINUTE = 10
-_busy = set()   # keys being looked at right now
+FAILED_WAIT = 120  # after ntfy refuses a key: it allows about one failed login a minute per address
 _lock = threading.Lock()
+_worker = {"busy": False}
 TITLE = "🔑 Open BookTick to reconnect ntfy"
 BODY = ("The free ntfy connection BookTick set up for you expired after 3 days (our mistake, now fixed). "
         "Open BookTick once on the phone or browser you used before, and it reconnects by itself.")
 
 
+def usable(key):
+    """Has ntfy confirmed this key works (and it hasn't expired since)? Only such keys are sent."""
+    key = str(key or "").strip()
+    ws = [t for t in list(state["tasks"].values()) if str(t.get("ntfy_token") or "").strip() == key]
+    return bool(key and ws and any(t.get("ntfy_key_kept") for t in ws) and not any(t.get("ntfy_key_dead") for t in ws))
+
+
 def keep(tasks):
-    """Housekeeping: look at the next few keys not known to last. Call with tasks_lock held."""
+    """Housekeeping: confirm (and make permanent) the keys not known to work, one worker at a time,
+    newest first (likeliest to still work). Call with tasks_lock held. Each key ntfy refuses counts
+    as a failed login from this Space, so after one the worker waits FAILED_WAIT, and while ntfy is
+    refusing logins (alerts.auth_paused) it waits that out: failures never outrun ntfy's refill."""
     from . import engine
 
-    if engine._thread is None or not engine._thread.is_alive():
+    if engine._thread is None or not engine._thread.is_alive() or _worker["busy"]:
         return
-    due = []
+    newest = {}
     for task in tasks.values():
         key = str(task.get("ntfy_token") or "").strip()
-        if (key and task.get("status") in ("Active", "Paused") and not task.get("ntfy_key_kept")
-                and not task.get("ntfy_key_dead") and key not in due):
-            due.append(key)
-    with _lock:
-        due = [k for k in due if k not in _busy][:PER_MINUTE]
-        _busy.update(due)
+        if key and task.get("status") in ("Active", "Paused") and not task.get("ntfy_key_kept") \
+                and not task.get("ntfy_key_dead"):
+            newest[key] = max(newest.get(key, 0), float(task.get("created_ts") or 0))
+    due = sorted(newest, key=lambda k: -newest[k])
     if due:
+        _worker["busy"] = True
         threading.Thread(target=_keep, args=(due,), daemon=True, name="booktick-ntfy-keys").start()
 
 
 def _keep(keys):
-    from .alerts import ntfy_keep_key
+    from .alerts import auth_paused, ntfy_keep_key
     from .storage import save_tasks
 
     try:
         for key in keys:
+            while auth_paused():
+                time.sleep(10)
             lasts = ntfy_keep_key(key)
             if lasts is None:
-                continue  # ntfy didn't answer: looked at again later
+                time.sleep(5)  # ntfy didn't answer (or is refusing logins): this key's turn comes again later
+                continue
             with tasks_lock:
                 mine = [t for t in state["tasks"].values() if str(t.get("ntfy_token") or "").strip() == key]
                 for t in mine:
@@ -64,9 +76,9 @@ def _keep(keys):
                 save_tasks()
             if not lasts and mine:
                 tell(mine)
+            time.sleep(1 if lasts else FAILED_WAIT)
     finally:
-        with _lock:
-            _busy.difference_update(keys)
+        _worker["busy"] = False
 
 
 def tell(watchers):

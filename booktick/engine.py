@@ -16,6 +16,7 @@ from . import catchup, channels, district, duplicates, feedback, keys, onsale, o
 from . import health as admin_health  # engine.health() is the engine's own numbers
 from .actions import new_token
 from .alerts import alert_links, describe_results, rate_limited, send_seatmap, send_task_notification
+from .alerts import ntfy_token_of as alerts_ntfy_token_of
 from .config import (ALERT_LOG_KEEP, CINEMA_FLAP_GAP, CITY_LIST_MAX_AGE, CITY_SPREAD_GAP, DATES_TRUSTED_FOR, DAY_END_MARGIN,
                      DORMANT_RECHECK, FETCH_WORKERS, KEEP_FINISHED_DAYS, MAX_ALERTS, MAX_BACKOFF, MAX_BLOCK_BACKOFF,
                      MAX_SEATMAPS, MORE_SEATS_GAP, NEW_SHOWS_GAP, SEATS_BACK_GAP, SEATS_MIN_DEFAULT, TIME_SLOTS)
@@ -522,8 +523,8 @@ def note_ntfy(snapshot, results):
         return
     limited = rate_limited(results)
     delivered = any(channel == "ntfy" and ok for channel, ok, _ in results)
-    if (snapshot.get("ntfy_token") or "").strip():
-        limited = False  # its own ntfy account's allowance: says nothing about the Space's
+    if alerts_ntfy_token_of(snapshot):
+        limited = False  # sent with its own ntfy account's allowance: says nothing about the Space's
     live = state["tasks"].get(snapshot.get("id"))
     if live is not None and limited and not live.get("ntfy_owed"):
         live["ntfy_owed"] = time.time()

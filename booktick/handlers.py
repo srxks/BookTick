@@ -420,7 +420,8 @@ def test_user_notification(session, user_name, cinema_value, cin_url, ntfy_top, 
     wait = access.claim_test(channels, (session or {}).get("admin"))
     if wait:
         return callout("warn", "Hold on a moment", esc(wait))
-    task = dict(channels, user_label=(user_name or "").strip() or "Test")
+    # Its key was just checked with ntfy (ntfy_token_problem above), so the test uses it.
+    task = dict(channels, user_label=(user_name or "").strip() or "Test", ntfy_key_kept=bool(channels.get("ntfy_token")))
     try:
         city, links, _ = watch_targets(cinema_value, cin_url)
     except ValueError:
