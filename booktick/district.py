@@ -15,6 +15,7 @@ from urllib.parse import parse_qs, urlparse
 
 import requests
 
+from .config import DISTRICT_PER_SECOND
 from .core import IST, add_log, parse_time, to_float, to_int
 
 HEADERS = {
@@ -31,8 +32,26 @@ MAX_IDLE = 8
 _local = threading.local()
 
 
+_pace = {"next": 0.0}
+_pace_lock = threading.Lock()
+
+
+def take_turn():
+    """Every request to District waits its turn: at most DISTRICT_PER_SECOND a second, pages,
+    sessions requests and seat reads together. So a restart's first round (every page due at once)
+    is spread out instead of a burst, which District refused for 5 minutes on 26 Nov."""
+    with _pace_lock:
+        now = time.time()
+        at = max(now, _pace["next"])
+        _pace["next"] = at + 1.0 / DISTRICT_PER_SECOND
+    if at > now:
+        time.sleep(at - now)
+
+
 def http(fresh=False):
-    """This thread's session, reused for bursts of requests and replaced after MAX_IDLE seconds."""
+    """This thread's session, reused for bursts of requests and replaced after MAX_IDLE seconds.
+    Every request to District gets its session here, once its turn has come (take_turn)."""
+    take_turn()
     session = getattr(_local, "session", None)
     if session is not None and (fresh or time.time() - _local.last_used > MAX_IDLE):
         session.close()

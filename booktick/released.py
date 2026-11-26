@@ -24,13 +24,15 @@ LOOKBACK = 60                # an alert names what came free from this long befo
 FORGET = 2 * 24 * 3600       # a show not read for this long is forgotten
 FEW = 8                      # up to this many seats are named one by one; more, by row
 NAMED_SHOWS = 4              # shows named in one alert at most (it lists a few more without seats)
-BASELINES_PER_MINUTE = 240   # quiet first reads: ~500 shows in 2 min after a restart, 6 reads a second left for alerts
+BASELINES_PER_MINUTE = 120   # quiet first reads: ~500 shows in 4 min, alerts' own reads first
+STARTUP_QUIET = 180          # none in the first minutes after a restart, while every page is checked
 BASELINE_QUEUE = 20         # and never more than this many waiting, so the seat reader never looks backed up
 
 _shows = {}       # show link -> {"at", "free": {(section, row): column bits}, "order", "came"}
 _asked = set()    # show links with a quiet first read queued
 _budget = {"minute": 0, "used": 0}
 _lock = threading.Lock()
+_started = time.time()  # the app started (this is imported when it does)
 
 
 def free_bits(layout):
@@ -164,6 +166,8 @@ def want(shows, now=None):
     if not (seatmap.enabled() and seatmap.running()) or seatmap.struggling():
         return
     now = now or time.time()
+    if now - _started < STARTUP_QUIET:
+        return  # a restart: every page is being checked first (District refused a burst once, 26 Nov)
     minute = int(now // 60)
     room = BASELINE_QUEUE - seatmap.waiting()
     if room <= 0:

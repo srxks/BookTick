@@ -98,6 +98,10 @@ SEATMAPS = os.environ.get("SEATMAPS", "").strip().lower() in ("1", "on", "true",
 SEAT_READERS = env_int("SEAT_READERS", 8, 1, 16)
 SEAT_READS_PER_SECOND = env_int("SEAT_READS_PER_SECOND", 10, 1, 30)
 SEAT_READS = os.environ.get("SEAT_READS", "on").strip().lower() not in ("0", "off", "false", "no")
+# Every request to District (pages, sessions requests, seat reads) waits its turn: at most this
+# many a second in all. Right after a restart every page is due at once, and fast answers turned
+# that into a burst District refused for 5 minutes (26 Nov). The DISTRICT_PER_SECOND variable sets it.
+DISTRICT_PER_SECOND = env_int("DISTRICT_PER_SECOND", 20, 2, 60)
 # Priority people (the admin marks them on a watcher card) hear first: everyone else's alerts wait
 # this many seconds, while a priority person watches the same movie. The admin changes it in
 # Settings until the next restart; the PRIORITY_DELAY variable on the Space sets where it starts.
