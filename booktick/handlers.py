@@ -1034,73 +1034,52 @@ def resume_with_ntfy_key(session, task_id, key):
     return True, f"ntfy is set up. The {name} watcher is watching again."
 
 
-def run_watcher_action(payload, session):
-    """Handles the buttons inside the HTML cards (they send 'action:watcher_id'; a choice made
-    on a card, 'action-value:watcher_id')."""
-    session = session or {}
+def apply_card_action(payload, session):
+    """What a button on a watcher card (or in Settings) does: (ok, message), the message empty when
+    there's nothing to say. Shared by the page (run_watcher_action) and the API (api.py).
+    `payload` is 'action:watcher_id', or 'action-value:watcher_id' for a choice made on a card."""
+    session = session if session is not None else {}
     action, _, task_id = str(payload or "").partition(":")
     action, _, value = action.partition("-")
+    admin = bool(session.get("admin"))
     if action == "engine":
-        if not session.get("admin"):
-            toast(False, "Only the admin can pause checking for everyone.")
-            return (session, keep(), keep(), keep(), keep(), keep())
-        toast(True, flip_engine())
-        session.get("sent", {}).clear()
-        views = live_views(session)
-        return (session,) + views[:2] + (engine_note_html(session), engine_button(), views[3])
+        return (True, flip_engine()) if admin else (False, "Only the admin can pause checking for everyone.")
     if action == "feedbackagain":  # Settings: ask the people who haven't answered once more (the admin only)
-        if session.get("admin"):
-            with tasks_lock:
-                n = feedback.ask_again(state["tasks"])
-                save_tasks()
-            add_log(f"🗳️ Asking {plural(n, 'person')} again whether BookTick has been helpful.", owners=())
-            toast(True, f"Asking {n} {'person' if n == 1 else 'people'} again, {feedback.ASK_PER_MINUTE} a minute.")
-        return (session, keep(), keep(), engine_note_html(session), keep(), keep())
+        if not admin:
+            return False, ""
+        with tasks_lock:
+            n = feedback.ask_again(state["tasks"])
+            save_tasks()
+        add_log(f"🗳️ Asking {plural(n, 'person')} again whether BookTick has been helpful.", owners=())
+        return True, f"Asking {n} {'person' if n == 1 else 'people'} again, {feedback.ASK_PER_MINUTE} a minute."
     if action == "feedback":  # "Has BookTick been helpful?" at the top of their Watchers
-        if session.get("owner"):
-            ok, msg = feedback.record(session["owner"], value, "website", by_owner=True)
-            toast(ok, msg)
-        session.get("sent", {}).clear()
-        views = live_views(session)
-        return (session,) + views[:2] + (keep(), keep(), views[3])
+        if not session.get("owner"):
+            return False, ""
+        return feedback.record(session["owner"], value, "website", by_owner=True)
     if action == "priodelay":  # Settings: how long everyone else waits behind priority people (the admin only)
         n = to_int(value)
-        if session.get("admin") and n is not None and 0 <= n <= 600:
-            state["priority_delay"] = n
-            settings.save()
-            add_log(f"⭐ Everyone else's alerts now wait {n} s behind priority people." if n
-                    else "⭐ Priority head start off: everyone is alerted at once.", owners=())
-            toast(True, f"Priority head start: {n} seconds." if n else "Priority head start off.")
-        return (session, keep(), keep(), engine_note_html(session), keep(), keep())
+        if not admin or n is None or not 0 <= n <= 600:
+            return False, ""
+        state["priority_delay"] = n
+        settings.save()
+        add_log(f"⭐ Everyone else's alerts now wait {n} s behind priority people." if n
+                else "⭐ Priority head start off: everyone is alerted at once.", owners=())
+        return True, f"Priority head start: {n} seconds." if n else "Priority head start off."
     if action == "priority":  # a card: make its person a priority person, or not (the admin only)
-        if not session.get("admin"):
-            toast(False, "Only the admin can do that.")
-            return (session, keep(), keep(), keep(), keep(), keep())
-        toast(*set_priority(task_id))
-        session.get("sent", {}).clear()
-        views = live_views(session)
-        return (session,) + views[:2] + (engine_note_html(session), keep(), views[3])
+        return set_priority(task_id) if admin else (False, "Only the admin can do that.")
     if action == "seatmaps":  # Settings: seat maps after alerts, on or off (the admin only)
-        if session.get("admin"):
-            state["seatmaps"] = not state.get("seatmaps")
-            settings.save()
-            add_log(f"🗺️ Seat maps after alerts turned {'on' if state['seatmaps'] else 'off'}.", owners=())
-            toast(True, f"Seat maps after alerts are {'on' if state['seatmaps'] else 'off'}.")
-        return (session, keep(), keep(), engine_note_html(session), keep(), keep())
+        if not admin:
+            return False, ""
+        state["seatmaps"] = not state.get("seatmaps")
+        settings.save()
+        add_log(f"🗺️ Seat maps after alerts turned {'on' if state['seatmaps'] else 'off'}.", owners=())
+        return True, f"Seat maps after alerts are {'on' if state['seatmaps'] else 'off'}."
     if action == "ntfyswap":  # their key was nearly used up: their page made a new account's (ntfy_connect.js)
-        ok, msg = swap_ntfy_key(session, task_id, value)
-        if ok:
-            toast(ok, msg)
-        session.get("sent", {}).clear()
-        views = live_views(session)
-        return (session,) + views[:2] + (keep(), keep(), views[3])
+        return swap_ntfy_key(session, task_id, value)
     if action == "ntfyresume":  # a paused card's Resume: its page made a free ntfy key (static/ntfy_connect.js)
-        toast(*resume_with_ntfy_key(session, task_id, value))
-        session.get("sent", {}).clear()
-        views = live_views(session)
-        return (session,) + views[:2] + (keep(), keep(), views[3])
+        return resume_with_ntfy_key(session, task_id, value)
     if action not in ("pause", "rearm", "delete", "test", "seats"):
-        return (session, keep(), keep(), keep(), keep(), keep())
+        return False, ""
 
     with tasks_lock:
         task = state["tasks"].get(task_id)
@@ -1130,7 +1109,34 @@ def run_watcher_action(payload, session):
         wake_engine.set()
     if action == "test" and snapshot:
         ok, msg = send_test(snapshot, session)
-    toast(ok, msg)
+    return ok, msg
+
+
+def run_watcher_action(payload, session):
+    """Handles the buttons inside the HTML cards (they send 'action:watcher_id'; a choice made
+    on a card, 'action-value:watcher_id'): apply_card_action, then a pop-up and what to redraw."""
+    session = session or {}
+    action = str(payload or "").partition(":")[0].partition("-")[0]
+    ok, msg = apply_card_action(payload, session)
+    if msg and (ok or action != "ntfyswap"):  # a key swap that failed is retried quietly
+        toast(ok, msg)
+    nothing = (session, keep(), keep(), keep(), keep(), keep())
+    if action == "engine":
+        if not ok:
+            return nothing
+        session.get("sent", {}).clear()
+        views = live_views(session)
+        return (session,) + views[:2] + (engine_note_html(session), engine_button(), views[3])
+    if action in ("feedbackagain", "priodelay", "seatmaps"):
+        return (session, keep(), keep(), engine_note_html(session), keep(), keep())
+    if action == "priority" and not session.get("admin"):
+        return nothing
+    if action in ("feedback", "priority", "ntfyswap", "ntfyresume"):
+        session.get("sent", {}).clear()
+        views = live_views(session)
+        return (session,) + views[:2] + ((engine_note_html(session) if action == "priority" else keep()), keep(), views[3])
+    if action not in ("pause", "rearm", "delete", "test", "seats"):
+        return nothing
     sent = session.setdefault("sent", {})
     sent.pop("watchers", None)
     sent.pop("trackers", None)

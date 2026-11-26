@@ -364,6 +364,20 @@ def movie_catalog(movies, here=()):
 # ---------------------------------------------------------------------------
 # Page sections
 # ---------------------------------------------------------------------------
+def moved_html(url):
+    """Above the header once the website is live (config.WEBSITE_URL): one tap opens it. The page
+    script (app.js) adds this browser's key and ntfy key to the link, so its watchers come along."""
+    if not url or not re.match(r"^https://", url, re.I):
+        return ""
+    host = re.sub(r"^https://(www\.)?", "", url, flags=re.I).split("/")[0]
+    return (f'<div class="bt-moved" role="region" aria-label="{APP_NAME} has moved">{icon("zap")}'
+            f'<div><b>{APP_NAME} has a new home: {esc(host)}</b>'
+            "<span>Same watchers, same alerts, on a faster page. Open it from here once and your watchers come "
+            "with you.</span></div>"
+            f'<a class="bt-btn primary" href="{esc(url)}/" target="_blank" rel="noopener" data-bt-moved>'
+            f'<span>Open the new {APP_NAME}</span>{icon("arrow")}</a></div>')
+
+
 def header_html():
     return f"""
 <header class="bt-hero">

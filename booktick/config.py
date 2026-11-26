@@ -19,6 +19,10 @@ ADMIN_KEY = os.environ.get("ADMIN_KEY", "").strip()
 # sets SPACE_HOST by itself; anywhere else, set PUBLIC_URL. Without either, alerts have no buttons.
 PUBLIC_URL = (os.environ.get("PUBLIC_URL", "").strip()
               or (f"https://{os.environ['SPACE_HOST'].strip()}" if os.environ.get("SPACE_HOST") else "")).rstrip("/")
+# The website (frontend/, on Vercel) once it's live. This page then shows a banner that opens
+# it with this browser's key in the link, so the same watchers show there. Links in alerts keep
+# pointing here: this page is what carries each person's key across. Empty: no banner.
+WEBSITE_URL = os.environ.get("WEBSITE_URL", "").strip().rstrip("/")
 # An ntfy.sh access token (tk_…) from your own ntfy account, used only for the one-time
 # "your watcher is paused" notes (catchup.tell_paused). Alerts never use it: each person's
 # alerts go out with their own free ntfy key (static/ntfy_connect.js). NTFY_TOKEN is read too.

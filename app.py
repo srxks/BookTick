@@ -12,13 +12,14 @@ import gradio as gr
 
 from booktick import handlers as h
 from booktick.actions import register as register_actions
+from booktick.api import register as register_api
 from booktick.guide import GUIDE_HTML
 from booktick.seatmap import register as register_seatmap
 from booktick.share import register as register_share
 from booktick.feedback import register as register_feedback
 from booktick.tracker import register as register_reports
 from booktick.config import (APP_NAME, DEFAULT_CINEMA_LABEL, DEFAULT_CITY, DEFAULT_URL, FORMAT_CHOICES, MAX_ALERTS,
-                             MAX_INTERVAL, MIN_INTERVAL, SEATS_MIN_DEFAULT, SEATS_MIN_MAX)
+                             MAX_INTERVAL, MIN_INTERVAL, SEATS_MIN_DEFAULT, SEATS_MIN_MAX, WEBSITE_URL)
 from booktick.core import state, today_ist
 from booktick.district import city_label
 from booktick.engine import start_engine
@@ -27,7 +28,7 @@ from booktick.theme import CSS, HEAD, favicon_file, theme
 from booktick.traffic import start_traffic
 from booktick.views import (NTFY_CONNECT, NTFY_NOTE, TELEGRAM_STEPS, about_html, admin_status_html, cinema_picker_html,
                             date_picker_html, format_picker_html, engine_note_html, footer_html, header_html, hint, icon,
-                            logs_skeleton, movie_picker_html, phone_tip_html,
+                            logs_skeleton, movie_picker_html, moved_html, phone_tip_html,
                             status_skeleton, step_head, watchers_skeleton)
 
 # ---------------------------------------------------------------------------
@@ -68,6 +69,8 @@ with gr.Blocks(title=f"{APP_NAME} · Movie ticket alerts for District", theme=th
     # Per-tab, server-side: whose watchers these are, and whether this tab is the admin.
     session = gr.State({})
 
+    if WEBSITE_URL:  # the website is live: a banner that opens it, with this browser's watchers
+        gr.HTML(moved_html(WEBSITE_URL), elem_classes="bt-root-html")
     gr.HTML(header_html(), elem_classes="bt-root-html")
     status_box = live_region("status", status_skeleton())
 
@@ -437,4 +440,5 @@ register_feedback(demo.app)  # "has BookTick been helpful?" answers (see booktic
 register_seatmap(demo.app)  # seat map images (see booktick/seatmap.py)
 register_reports(demo.app)  # seat tracker reports (see booktick/tracker.py)
 register_share(demo)  # link previews on WhatsApp, Twitter/X and the like (see booktick/share.py)
+register_api(demo.app)  # the JSON API the website (frontend/, on Vercel) calls, under /v1 (see booktick/api.py)
 demo.block_thread()

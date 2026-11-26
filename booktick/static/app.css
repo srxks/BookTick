@@ -36,6 +36,17 @@
 .bt-i * { color: inherit !important; }
 .bt-root-html, .bt-root-html > .prose { padding: 0 !important; }
 
+/* ---------- the website's banner, once it's live (views.moved_html) ---------- */
+.bt-moved { display: flex; align-items: center; flex-wrap: wrap; gap: 10px 14px; margin-bottom: 12px; padding: 12px 14px;
+  border-radius: 16px; background: var(--bt-hot-bg); border: 1px solid color-mix(in srgb, var(--bt-brand) 35%, transparent); }
+.bt-moved > .bt-i { font-size: 20px; color: var(--bt-brand); }
+.bt-moved > div { flex: 1 1 260px; display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.bt-moved b { color: var(--bt-text); font-weight: 750; }
+.bt-moved span { font-size: .86rem; color: var(--bt-muted); }
+.bt-moved .bt-btn { flex: none; height: 40px; padding: 0 16px; text-decoration: none !important; }
+.bt-moved .bt-btn span { color: inherit; font-size: inherit; }
+@media (max-width: 640px) { .bt-moved .bt-btn { flex: 1 1 100%; } }
+
 /* ---------- header ---------- */
 .bt-hero { position: relative; overflow: hidden; display: flex; align-items: center; justify-content: space-between;
   gap: 18px; flex-wrap: wrap; padding: 22px 26px; border-radius: 22px; color: #fff;

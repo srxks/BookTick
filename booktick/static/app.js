@@ -51,6 +51,24 @@
   };
   BT.deviceLink = () => location.origin + location.pathname + "#key=" + BT.key();
 
+  // The website's banner (views.moved_html): its link carries this browser's key, and the ntfy key
+  // ntfy_connect.js keeps, so the same watchers show there (frontend/src/lib/identity.js reads
+  // them). Filled in as soon as the banner appears, so opening it in a new tab carries them too.
+  const movedLink = (a) => {
+    const ntfy = store.get("booktick-ntfy-key") || "";
+    a.setAttribute("href", a.getAttribute("href").split("#")[0] + "#key=" + BT.key() +
+      (/^tk_[A-Za-z0-9]{8,64}$/.test(ntfy) ? "&ntfy=" + ntfy : ""));
+  };
+  document.addEventListener("click", (e) => {
+    const a = e.target instanceof Element ? e.target.closest("[data-bt-moved]") : null;
+    if (a) movedLink(a);  // the ntfy key may have been made since
+  }, true);
+  const moved = setInterval(() => {
+    const a = document.querySelector("[data-bt-moved]");
+    if (a) { movedLink(a); clearInterval(moved); }
+  }, 300);
+  setTimeout(() => clearInterval(moved), 30000);
+
   // Until the city, cinema and movie lists arrive, those pickers show a spinner and
   // can't be changed (see .bt-booting in CSS), so an early pick isn't overwritten.
   document.documentElement.classList.add("bt-booting");
