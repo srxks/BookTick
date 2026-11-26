@@ -622,7 +622,7 @@ ALERT_NAMES = {"opened": "Bookings open", "reopened": "Reopened", "reminder": "R
                "also_open": "New cinema open", "spread": "More cinemas open", "new_shows": "New shows",
                "seats_back": "Seats released", "closed": "Closed", "cinema_closed": "Cinema closed",
                "cinema_reopened": "Cinema reopened", "catchup": "Missed alert, sent again",
-               "rows_back": "Seats in your rows"}
+               "rows_back": "Seats in your rows", "now_selling": "Seats on sale"}
 
 
 def screens_name(names):

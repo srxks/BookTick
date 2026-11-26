@@ -12,7 +12,7 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 from datetime import timedelta
 
-from . import catchup, channels, district, duplicates, feedback, keys, onsale, outbox, release, released, rows, seatmap, tracker
+from . import catchup, channels, district, duplicates, feedback, held, keys, onsale, outbox, release, released, rows, seatmap, tracker
 from . import health as admin_health  # engine.health() is the engine's own numbers
 from .actions import new_token
 from .alerts import alert_links, describe_results, rate_limited, send_seatmap, send_task_notification
@@ -478,6 +478,28 @@ def rows_alert(task_id, show, where, date, cinema_url, text):
                                          date, cinema_url, note=text))
 
 
+def seats_on_sale(task_id, show, where, date, cinema_url):
+    """A show an alert said wasn't on sale yet (every seat held) now is (held.py): tell the watcher."""
+    now = time.time()
+    with tasks_lock:
+        task = state["tasks"].get(task_id)
+        if task is None or task.get("status") != "Active":
+            return
+        max_alerts = max(1, min(MAX_ALERTS, to_int(task.get("max_alerts")) or MAX_ALERTS))
+        links = alert_links(show)
+        record = {"ts": now, "kind": "now_selling", "place": where, "shows": 1, "cinemas": 1,
+                  "link": links[0][1] if links else None, "reason": None}
+        task["alert_log"] = (task.get("alert_log") or [])[-(ALERT_LOG_KEEP - 1):] + [record]
+        task["alert_count"] = int(task.get("alert_count", 0)) + 1
+        task["last_alert_ts"] = now
+        if not task.get("action_token"):
+            task["action_token"] = new_token()
+        save_tasks()
+        snapshot = dict(task)
+    dispatch(snapshot, functools.partial(deliver, snapshot, "now_selling", record, [show], where, max_alerts, None,
+                                         date, cinema_url))
+
+
 def deliver(snapshot, event, record, alert_shows, place_name, max_alerts, reason, date, cinema_url, note=None):
     """Send an alert check_task decided on: log it, send it to each of the watcher's channels,
     note how that went, and ask for seat maps when bookings have just opened (or seats came free
@@ -486,6 +508,8 @@ def deliver(snapshot, event, record, alert_shows, place_name, max_alerts, reason
         snapshot = dict(snapshot, telegram_token="", telegram_chat_id="", discord_webhook="")
     if event == "seats_back":  # which seats came free, when the seats can be read (released.py)
         alert_shows = released.name_seats(alert_shows)
+    if event in held.KINDS:  # shows listed before their seats are on sale: said, and watched (held.py)
+        alert_shows = held.mark(snapshot.get("id"), alert_shows, place_name, date, cinema_url)
     where_freed = "; ".join(s["released"] for s in alert_shows if s.get("released"))
     owners = owners_of(snapshot)
     name = snapshot.get("user_label", "Watcher")
@@ -507,11 +531,16 @@ def deliver(snapshot, event, record, alert_shows, place_name, max_alerts, reason
                          "its other cinemas are still open. Alerting…",
         "cinema_reopened": f"🔁 [{name}] {place_name} has seats again: {shows_text}. Alerting…",
         "rows_back": f"🎟️ [{name}] seats free in your rows at {place_name}: {note}. Alerting…",
+        "now_selling": f"🎟️ [{name}] {place_name} released the seats for {shows_text} it had held. Alerting…",
     }[event], owners)
     results = send_task_notification(snapshot, alert_shows, place_name, kind=event, count=count,
                                      max_alerts=max_alerts, reason=reason, date=date,
                                      cinema_url=cinema_url if event != "closed" else None, note=note)
     add_log(f"   [{name}] {describe_results(results)}", owners)
+    not_yet = sum(1 for s in alert_shows if s.get("held"))
+    if not_yet:
+        add_log(f"   [{name}] {plural(not_yet, 'show')} not on sale yet (every seat held): telling them when the seats "
+                "are released.", owners)
     channels.after_send(snapshot.get("id"), results)  # a channel only the person can fix: marked, and they're told
     if rate_limited(results):
         admin_health.ntfy_refused()

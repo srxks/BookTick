@@ -189,6 +189,10 @@ TIMES_SHOWN = 3  # past that, each cinema gets one line with its first few start
 
 
 def show_line(s):
+    if s.get("held"):  # held.py: listed before the cinema released its seats; District's count isn't bookable yet
+        listed = f"District lists {s['avail']} free" if s.get("avail") else "District lists seats"
+        return (f"• {fmt_when(s.get('start'))} · {s['format']} · {fmt_price(s.get('price'))}\n"
+                f"   ↳ not on sale yet: {listed}, but every seat is held. You'll hear the moment they're released")
     line = f"• {fmt_when(s.get('start'))} · {s['format']} · {seats_change(s)} · {fmt_price(s.get('price'))}"
     if s.get("released"):  # released.py: where the seats came free
         line += "\n   ↳ came free: " + s["released"]
@@ -258,6 +262,7 @@ def alert_links(show):
 BUTTONS = {
     "opened": [("Booked it, stop watching", "stop"), ("Got it, keep watching", "keep")],
     "rows_back": [("Booked it, stop watching", "stop"), ("Got it, keep watching", "keep")],
+    "now_selling": [("Booked it, stop watching", "stop"), ("Got it, keep watching", "keep")],
     "catchup": [("Booked it, stop watching", "stop"), ("Got it, keep watching", "keep")],
     "reopened": [("Booked it, stop watching", "stop"), ("Got it, keep watching", "keep")],
     "reminder": [("Booked it, stop watching", "stop"), ("Got it, keep watching", "keep")],
@@ -302,6 +307,9 @@ def wording(kind, name, shows, count, max_alerts, reason, place=""):
     if kind == "rows_back":  # rows.py: seats free next to each other in the rows the watcher picked
         return (f"🎟️ Seats in your rows: {name}",
                 f"{place or 'The cinema'} has seats free in the rows you picked:")
+    if kind == "now_selling":  # held.py: a show told about while every seat was held
+        return (f"🎟️ Seats on sale: {name}",
+                f"{place or 'The cinema'} has released the seats for a show BookTick told you about. You can book now:")
     if kind == "seats_back":
         return (f"🎟️ Seats released: {name}",
                 f"{place or 'The cinema'} released seats in {plural(len(shows), 'show')} already on sale.")
