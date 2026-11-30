@@ -55,7 +55,7 @@ NOTICE = {
 }
 
 # --- Checking -------------------------------------------------------------------
-DEFAULT_INTERVAL = 15        # seconds between checks of the same District page
+DEFAULT_INTERVAL = 6         # seconds between checks of the same District page
 MIN_INTERVAL, MAX_INTERVAL = 5, 60
 CITY_LIST_MAX_AGE = 60       # city-wide watchers re-read a city's cinema list at most this often
 FETCH_WORKERS = 8            # District pages fetched at the same time
