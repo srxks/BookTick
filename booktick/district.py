@@ -205,6 +205,7 @@ def make_show(session, title, cinema, content_id, fallback_url, fmt=None, cinema
         "cinema": cinema,
         "cinema_url": cinema_url,
         "format": s.get("scrnFmt") or fmt or s.get("premiumLabel") or "2D",
+        "lang": s.get("lang") or "",
         # District's session times are UTC with no timezone marker.
         "start": parse_time(s.get("showTime"), naive_is_utc=True),
         "audi": s.get("audi", ""),

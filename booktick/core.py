@@ -289,7 +289,7 @@ def format_matches(fmt, show):
     anything typed in is looked for in the show's format, screen name and cinema name. Words match
     whole, so "ICE" doesn't match "SERVICE" and "2D" still matches "IMAX 2D"."""
     _, words, where = _FORMAT_RULES.get(str(fmt).strip().upper(), (fmt, [str(fmt).strip().upper()], "any"))
-    places = [show.get("format"), show.get("audi")] + ([show.get("cinema")] if where == "any" else [])
+    places = [show.get("format"), show.get("audi")] + ([show.get("cinema"), show.get("lang")] if where == "any" else [])
     text = " | ".join(str(p) for p in places if p).upper()
     return any(re.search(rf"(?<![A-Z0-9]){re.escape(w)}(?![A-Z0-9])", text) for w in words if w)
 
